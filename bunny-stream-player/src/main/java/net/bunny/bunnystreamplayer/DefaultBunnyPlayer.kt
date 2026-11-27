@@ -42,6 +42,8 @@ import com.google.ads.interactivemedia.v3.api.AdErrorEvent
 import com.google.ads.interactivemedia.v3.api.AdEvent
 import com.google.ads.interactivemedia.v3.api.ImaSdkFactory
 import net.bunny.bunnystreamplayer.ads.adTagUrlOrNull
+import net.bunny.bunnystreamplayer.cmcd.CmcdEventContext
+import net.bunny.bunnystreamplayer.cmcd.CmcdEventReporter
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlaybackObserver
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayerSnapshot
 import net.bunny.bunnystreamplayer.cmcd.CmcdResolver
@@ -170,7 +172,12 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     /** CMCD `sta`/`bc` source of the current playback, for event mode. */
     internal var cmcdStateTracker: CmcdStateTracker? = null
         private set
+
+    /** CMCD v2 event-mode records of the current playback. */
+    internal var cmcdEventReporter: CmcdEventReporter? = null
+        private set
     private var cmcdPlaybackObserver: CmcdPlaybackObserver? = null
+    private var cmcdIntervalJob: Job? = null
 
     // Throughput estimate behind CMCD `mtp`. The same instance is handed to the ExoPlayer, so the
     // value is the one adaptive track selection works from.
@@ -600,20 +607,39 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     }
 
     /**
-     * Starts mapping [player]'s state to CMCD `sta` (and video bitrate changes to `bc`) for the
-     * playback it was built for. Event mode will report these; until then they are logged.
+     * Starts CMCD v2 event mode for the playback [player] was built for: maps its state to `sta`
+     * (and video bitrate changes to `bc`) and turns those into event records with the playback's
+     * CMCD session, so records and segment requests share one `sid`. Records are only logged until
+     * beacon sending lands.
      */
     private fun startCmcdStateTracking(player: ExoPlayer) {
         stopCmcdStateTracking()
-        val tracker = CmcdStateTracker(
-            onStateChange = { from, to, _ -> Log.d(TAG, "CMCD sta ${from?.code ?: "-"} -> ${to.code}") },
-            onBitrateChange = { from, to, _ -> Log.d(TAG, "CMCD bc $from -> $to kbps") },
+        val session = cmcdSession ?: return
+        val reporter = CmcdEventReporter(
+            sessionId = session.sessionId,
+            contentId = session.contentId,
+            streamType = session.streamType,
+            context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) },
+            sink = { record, urgent -> Log.d(TAG, "CMCD event${if (urgent) " (urgent)" else ""}: $record") },
         )
+        val tracker = CmcdStateTracker(
+            onStateChange = { _, to, at -> reporter.onStateChange(to, at) },
+            onBitrateChange = { _, to, at -> reporter.onBitrateChange(to, at) },
+        )
+        cmcdEventReporter = reporter
         cmcdStateTracker = tracker
         cmcdPlaybackObserver = CmcdPlaybackObserver(player, tracker).also { it.attach() }
+        cmcdIntervalJob = coroutineScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(CmcdEventReporter.INTERVAL_MS)
+                reporter.onInterval(System.currentTimeMillis())
+            }
+        }
     }
 
     private fun stopCmcdStateTracking() {
+        cmcdIntervalJob?.cancel()
+        cmcdIntervalJob = null
         cmcdPlaybackObserver?.detach()
         cmcdPlaybackObserver = null
     }

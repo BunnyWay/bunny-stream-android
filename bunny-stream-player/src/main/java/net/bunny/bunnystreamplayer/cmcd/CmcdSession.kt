@@ -100,13 +100,11 @@ internal class CmcdSession(
     /** The request-mode keys for one request, before serialization. */
     internal fun requestKeys(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): Map<String, CmcdValue> =
         buildMap {
-            put("bl", CmcdValue.Integer(roundToNearest(snapshot.bufferLengthMs.coerceAtLeast(0L), BL_STEP_MS)))
+            put("bl", CmcdValue.Integer(cmcdBufferLength(snapshot.bufferLengthMs)))
             bitrateFor(ot, snapshot)?.let { put("br", CmcdValue.Integer(it)) }
             put("bs", CmcdValue.Flag(snapshot.bufferStarved))
             put("cid", CmcdValue.Str(contentId))
-            snapshot.measuredThroughputKbps?.takeIf { it > 0 }?.let {
-                put("mtp", CmcdValue.Integer(roundToNearest(it, MTP_STEP_KBPS)))
-            }
+            cmcdThroughput(snapshot.measuredThroughputKbps)?.let { put("mtp", CmcdValue.Integer(it)) }
             put("ot", CmcdValue.Token(ot.code))
             put("sf", CmcdValue.Token(streamingFormat))
             put("sid", CmcdValue.Str(sessionId))
@@ -136,8 +134,6 @@ internal class CmcdSession(
         }
     }
 
-    private fun roundToNearest(value: Long, step: Long): Long = (value + step / 2) / step * step
-
     private companion object {
         const val QUERY_KEY = "CMCD"
 
@@ -146,11 +142,13 @@ internal class CmcdSession(
          * bunny.net: request mode stays on v1, v2 is event mode only.
          */
         val REQUEST_MODE_VERSION: Long? = null
-
-        /** CTA-5004: `bl` is rounded to the nearest 100 ms. */
-        const val BL_STEP_MS = 100L
-
-        /** CTA-5004: `mtp` is rounded to the nearest 100 kbps. */
-        const val MTP_STEP_KBPS = 100L
     }
 }
+
+/** CTA-5004: `bl` is rounded to the nearest 100 ms. */
+internal fun cmcdBufferLength(bufferLengthMs: Long): Long = roundToNearest(bufferLengthMs.coerceAtLeast(0L), 100L)
+
+/** CTA-5004: `mtp` is rounded to the nearest 100 kbps; null while there is no estimate. */
+internal fun cmcdThroughput(kbps: Long?): Long? = kbps?.takeIf { it > 0 }?.let { roundToNearest(it, 100L) }
+
+private fun roundToNearest(value: Long, step: Long): Long = (value + step / 2) / step * step
