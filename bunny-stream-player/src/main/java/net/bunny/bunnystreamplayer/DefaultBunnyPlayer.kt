@@ -42,9 +42,11 @@ import com.google.ads.interactivemedia.v3.api.AdErrorEvent
 import com.google.ads.interactivemedia.v3.api.AdEvent
 import com.google.ads.interactivemedia.v3.api.ImaSdkFactory
 import net.bunny.bunnystreamplayer.ads.adTagUrlOrNull
+import net.bunny.bunnystreamplayer.cmcd.CmcdPlaybackObserver
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayerSnapshot
 import net.bunny.bunnystreamplayer.cmcd.CmcdResolver
 import net.bunny.bunnystreamplayer.cmcd.CmcdSession
+import net.bunny.bunnystreamplayer.cmcd.CmcdStateTracker
 import net.bunny.bunnystreamplayer.cmcd.CmcdStreamType
 import com.google.android.gms.cast.framework.CastState
 import kotlinx.coroutines.CoroutineScope
@@ -164,6 +166,11 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     /** The CMCD session of the current playback; its `sid` is shared by every CMCD transport. */
     internal var cmcdSession: CmcdSession? = null
         private set
+
+    /** CMCD `sta`/`bc` source of the current playback, for event mode. */
+    internal var cmcdStateTracker: CmcdStateTracker? = null
+        private set
+    private var cmcdPlaybackObserver: CmcdPlaybackObserver? = null
 
     // Throughput estimate behind CMCD `mtp`. The same instance is handed to the ExoPlayer, so the
     // value is the one adaptive track selection works from.
@@ -592,6 +599,25 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         cmcdSnapshotJob = null
     }
 
+    /**
+     * Starts mapping [player]'s state to CMCD `sta` (and video bitrate changes to `bc`) for the
+     * playback it was built for. Event mode will report these; until then they are logged.
+     */
+    private fun startCmcdStateTracking(player: ExoPlayer) {
+        stopCmcdStateTracking()
+        val tracker = CmcdStateTracker(
+            onStateChange = { from, to, _ -> Log.d(TAG, "CMCD sta ${from?.code ?: "-"} -> ${to.code}") },
+            onBitrateChange = { from, to, _ -> Log.d(TAG, "CMCD bc $from -> $to kbps") },
+        )
+        cmcdStateTracker = tracker
+        cmcdPlaybackObserver = CmcdPlaybackObserver(player, tracker).also { it.attach() }
+    }
+
+    private fun stopCmcdStateTracking() {
+        cmcdPlaybackObserver?.detach()
+        cmcdPlaybackObserver = null
+    }
+
     /** Wraps [http] so every media request gets a CMCD v1 `?CMCD=` query param. */
     @SuppressLint("UnsafeOptInUsageError")
     private fun buildCmcdDataSourceFactory(
@@ -900,6 +926,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // the picture black and no error, because nothing actually failed. Only the second and
         // later playback in a session hit it, which is why every single-play test passed.
         playerView.player = null
+        stopCmcdStateTracking()
         localPlayer?.release()
         // After the player: releasing it is what detaches the previous video's ads from the loader.
         releaseAdsLoader()
@@ -928,6 +955,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             .setMediaSourceFactory(mediaSourceFactory)
             .setBandwidthMeter(bandwidthMeter)
             .build().also {
+                startCmcdStateTracking(it)
                 it.addListener(playerListener)
                 it.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1250,6 +1278,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         stopAutoSavePosition()
         currentPlayer?.stop()
 
+        stopCmcdStateTracking()
         localPlayer?.release()
         localPlayer = null
         releaseAdsLoader()
