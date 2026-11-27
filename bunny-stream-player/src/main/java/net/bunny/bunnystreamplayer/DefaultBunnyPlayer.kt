@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ima.ImaAdsLoader
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import com.google.ads.interactivemedia.v3.api.AdErrorEvent
 import com.google.ads.interactivemedia.v3.api.AdEvent
@@ -103,6 +104,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
 
         private const val SEEK_SKIP_MILLIS = 10 * 1000
         private const val THUMBNAILS_PER_IMAGE = 36
+        private const val BITS_PER_KILOBIT = 1_000L
 
         @Volatile
         private var instance: BunnyPlayer? = null
@@ -148,17 +150,24 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     private var autoSaveJob: Job? = null
     private val autoSaveInterval = 10_000L // 10 seconds
 
-    // CMCD (CTA-5004 v2) telemetry — always attached as a ?CMCD= query param (internal SDK logic,
-    // no integrator toggle, mirroring iOS's fixed-transport design). Only the stream type varies per
-    // playback (VOD -> st=v, live -> st=l/e), set by the caller. The buffer snapshot is refreshed on
-    // the main thread by cmcdSnapshotJob and read (via @Volatile) from the ExoPlayer loader threads.
+    // CMCD (CTA-5004) telemetry: request mode, always attached as a v1 ?CMCD= query param (internal
+    // SDK logic, no integrator toggle, mirroring iOS's fixed-transport design). Only the stream type
+    // varies per playback (VOD -> st=v, live -> st=l/e), set by the caller. The player snapshot is
+    // refreshed on the main thread by cmcdSnapshotJob and read (via @Volatile) from the ExoPlayer
+    // loader threads.
     @Volatile
     private var cmcdStreamType: CmcdStreamType = CmcdStreamType.VOD
     @Volatile
-    private var cmcdBufferLengthMs: Long = 0L
-    @Volatile
-    private var cmcdBufferStarved: Boolean = false
+    private var cmcdSnapshot: CmcdPlayerSnapshot = CmcdPlayerSnapshot()
     private var cmcdSnapshotJob: Job? = null
+
+    /** The CMCD session of the current playback; its `sid` is shared by every CMCD transport. */
+    internal var cmcdSession: CmcdSession? = null
+        private set
+
+    // Throughput estimate behind CMCD `mtp`. The same instance is handed to the ExoPlayer, so the
+    // value is the one adaptive track selection works from.
+    private val bandwidthMeter by lazy { DefaultBandwidthMeter.getSingletonInstance(appContext) }
     private val cmcdSnapshotInterval = 1_000L // 1 second
     private var chapters = listOf<Chapter>()
         set(value) {
@@ -554,26 +563,36 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         Log.d(TAG, "CMCD streamType=$streamType (query)")
     }
 
-    /** Refreshes the CMCD buffer snapshot on the main thread so loader threads can read it safely. */
+    /** Refreshes the CMCD player snapshot on the main thread so loader threads can read it safely. */
     private fun startCmcdSnapshotUpdates() {
         stopCmcdSnapshotUpdates()
         cmcdSnapshotJob = coroutineScope.launch(Dispatchers.Main) {
             while (isActive) {
                 currentPlayer?.let { player ->
-                    cmcdBufferLengthMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
-                    cmcdBufferStarved = player.playbackState == Player.STATE_BUFFERING
+                    val exo = localPlayer as? ExoPlayer
+                    cmcdSnapshot = CmcdPlayerSnapshot(
+                        bufferLengthMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L),
+                        bufferStarved = player.playbackState == Player.STATE_BUFFERING,
+                        videoBitrateKbps = exo?.videoFormat.bitrateKbps(),
+                        audioBitrateKbps = exo?.audioFormat.bitrateKbps(),
+                        measuredThroughputKbps = bandwidthMeter.bitrateEstimate / BITS_PER_KILOBIT,
+                    )
                 }
                 delay(cmcdSnapshotInterval)
             }
         }
     }
 
+    /** CMCD `br` in kbps; null when the rendition does not declare its bitrate. */
+    private fun Format?.bitrateKbps(): Long? =
+        this?.bitrate?.takeIf { it != Format.NO_VALUE && it > 0 }?.let { it / BITS_PER_KILOBIT }
+
     private fun stopCmcdSnapshotUpdates() {
         cmcdSnapshotJob?.cancel()
         cmcdSnapshotJob = null
     }
 
-    /** Wraps [http] so every media request gets a CMCD v2 `?CMCD=` query param. */
+    /** Wraps [http] so every media request gets a CMCD v1 `?CMCD=` query param. */
     @SuppressLint("UnsafeOptInUsageError")
     private fun buildCmcdDataSourceFactory(
         http: DataSource.Factory,
@@ -581,12 +600,16 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         streamingFormat: String,
         contentHost: String?,
     ): DataSource.Factory {
+        // A new playback starts from a clean snapshot: the previous video's buffer and bitrate
+        // must not leak into this one's first requests.
+        cmcdSnapshot = CmcdPlayerSnapshot()
         val session = CmcdSession(
             contentId = contentId,
             streamType = cmcdStreamType,
             streamingFormat = streamingFormat,
-            snapshotProvider = { CmcdPlayerSnapshot(cmcdBufferLengthMs, cmcdBufferStarved) },
+            snapshotProvider = { cmcdSnapshot },
         )
+        cmcdSession = session
         return ResolvingDataSource.Factory(http, CmcdResolver(session, contentHost))
     }
 
@@ -741,11 +764,13 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             .setTransferListener(transferListener)
 
         // Create media source factory without setDrmSessionManagerProvider.
-        // CMCD (Common Media Client Data, CTA-5004 **v2**) attaches client playback telemetry — session
-        // id, buffer length, stream/object type, startup + buffer-starvation flags — to every media
-        // request so the CDN receives it. media3's built-in CmcdConfiguration is v1-only, so we inject
-        // it ourselves: buildCmcdDataSourceFactory wraps the HTTP data source with a ResolvingDataSource
-        // that appends a v2 `?CMCD=` query parameter per request.
+        // CMCD (Common Media Client Data, CTA-5004) request mode attaches client playback telemetry
+        // (session id, buffer length, bitrate, throughput, stream/object type, startup and
+        // buffer-starvation flags) to every media request so the CDN receives it. Request mode stays
+        // on CMCD v1, as agreed with bunny.net; v2 is for event mode. We inject it ourselves rather
+        // than through media3's CmcdConfiguration, so the session (sid) is ours and can be shared
+        // with event mode: buildCmcdDataSourceFactory wraps the HTTP data source with a
+        // ResolvingDataSource that appends a `?CMCD=` query parameter per request.
         // Manifest container resolved from the URL: HLS (.m3u8 / Bunny's extension-less URLs) or
         // DASH (.mpd). ExoPlayer plays both from the same engine (the media3-exoplayer-dash module
         // supplies the DashMediaSource); DefaultMediaSourceFactory picks HLS vs DASH from the
@@ -901,6 +926,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         localPlayer = ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector!!)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setBandwidthMeter(bandwidthMeter)
             .build().also {
                 it.addListener(playerListener)
                 it.addListener(object : Player.Listener {

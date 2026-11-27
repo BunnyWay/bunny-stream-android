@@ -14,6 +14,11 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.
+- CMCD on media requests (the `?CMCD=` query on manifests and segments) is now CMCD v1, matching
+  what the Bunny CDN reads: the `v=2` key is gone. Two keys are new: `br`, the encoded bitrate of
+  the video or audio segment requested, and `mtp`, the measured throughput. `bl` and `mtp` are
+  rounded to 100 ms and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941
+  dictionary. Nothing to change in your app.
 
 ### Fixed
 

@@ -23,25 +23,41 @@ internal enum class CmcdObjectType(val code: String) {
     OTHER("o"),
 }
 
-/** Point-in-time player buffer state feeding the dynamic CMCD keys (`bl`, `bs`). */
+/**
+ * Point-in-time player state feeding the dynamic CMCD keys. Values are raw; [CmcdSession] applies
+ * the CTA-5004 rounding.
+ *
+ * @param bufferLengthMs buffered media ahead of the playhead (`bl`).
+ * @param bufferStarved whether playback is stalled on an empty buffer (`bs`).
+ * @param videoBitrateKbps encoded bitrate of the selected video rendition (`br` on video objects),
+ *   null when unknown.
+ * @param audioBitrateKbps encoded bitrate of the selected audio rendition (`br` on audio objects),
+ *   null when unknown.
+ * @param measuredThroughputKbps the player's throughput estimate (`mtp`), null when unknown.
+ */
 internal data class CmcdPlayerSnapshot(
     val bufferLengthMs: Long = 0L,
     val bufferStarved: Boolean = false,
+    val videoBitrateKbps: Long? = null,
+    val audioBitrateKbps: Long? = null,
+    val measuredThroughputKbps: Long? = null,
 )
 
 /**
- * Builds the CMCD **v2** `CMCD=` query payload for a single playback session. The wire-string logic
- * is pure (the [Uri] entry point delegates to a `*ForSegment` helper that takes just the last path
- * segment), so it is fully unit-testable. The CMCD field set matches the iOS `CMCDHeaderBuilder`
- * (`sid`, `cid`, `sf` (`h`=HLS / `d`=DASH), `st`, `v=2`, `bl`, `su`, `bs`, `ot`; only `sid`/`cid`
- * quoted); keys are flattened and sorted alphabetically per CTA-5004 query encoding.
+ * One CMCD session per playback: owns the `sid` and the static keys, and builds the request-mode
+ * `CMCD=` query payload. The future event-mode reporter takes its `sid` from the same session, so
+ * segment requests and beacons can be joined on the server.
  *
- * @param contentId the CMCD `cid` — the video/stream guid.
+ * Request mode sends CMCD **v1**: as agreed with bunny.net, the query stays on v1 and only event
+ * mode moves to v2. A v1 payload carries no `v` key (v1 is the default). Keys: `bl`, `br`, `bs`,
+ * `cid`, `mtp`, `ot`, `sf`, `sid`, `st`, `su`, serialized as an RFC 8941 dictionary by
+ * [CmcdEncoder] (keys sorted, strings quoted, flags bare).
+ *
+ * @param contentId the CMCD `cid`, the video/stream guid.
  * @param streamType the CMCD `st`. See [CmcdStreamType].
- * @param streamingFormat the CMCD `sf` code — `h` for HLS (default), `d` for DASH. Fixed per
- *   playback; derived from the manifest URL by the caller.
+ * @param streamingFormat the CMCD `sf` code: `h` for HLS (default), `d` for DASH.
  * @param sessionId the CMCD `sid`. Defaults to a random UUID, stable for the session.
- * @param snapshotProvider supplies the live buffer state at request time. Must be thread-safe: it is
+ * @param snapshotProvider supplies the player state at request time. Must be thread-safe: it is
  *   invoked from ExoPlayer loader threads.
  */
 internal class CmcdSession(
@@ -55,10 +71,10 @@ internal class CmcdSession(
     private val startup = AtomicBoolean(true)
 
     /**
-     * Returns [uri] with a `CMCD=` query parameter carrying the v2 payload. Source URIs never carry
-     * CMCD, and [ResolvingDataSource][androidx.media3.datasource.ResolvingDataSource] resolves each
-     * DataSpec once (redirects are followed inside the HTTP data source, not re-resolved), so a plain
-     * append is idempotent.
+     * Returns [uri] with a `CMCD=` query parameter. Source URIs never carry CMCD, and
+     * [ResolvingDataSource][androidx.media3.datasource.ResolvingDataSource] resolves each DataSpec
+     * once (redirects are followed inside the HTTP data source, not re-resolved), so a plain append
+     * is idempotent.
      */
     fun appendCmcdQuery(uri: Uri): Uri {
         val value = queryValueForSegment(uri.lastPathSegment)
@@ -68,7 +84,7 @@ internal class CmcdSession(
     /**
      * The `CMCD=` value for a request whose last path segment is [lastSegment]. Advances the startup
      * state when the segment is a media segment, so `su` appears on the initial manifests and the
-     * first segment, then drops — matching iOS.
+     * first segment, then drops, matching iOS.
      */
     internal fun queryValueForSegment(lastSegment: String?): String {
         val ot = objectTypeForSegment(lastSegment)
@@ -77,24 +93,36 @@ internal class CmcdSession(
         return value
     }
 
-    /**
-     * The value of the `CMCD=` query argument: every key as `key=value` (or a bare token for
-     * booleans), sorted alphabetically by key and comma-joined. Percent-encoding is applied by the
-     * URI builder.
-     */
-    internal fun queryValue(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): String {
-        val pairs = buildList {
-            add("bl" to "bl=${snapshot.bufferLengthMs}")
-            if (snapshot.bufferStarved) add("bs" to "bs")
-            add("cid" to "cid=\"$contentId\"")
-            add("ot" to "ot=${ot.code}")
-            add("sf" to "sf=$streamingFormat")
-            add("sid" to "sid=\"$sessionId\"")
-            add("st" to "st=${streamType.code}")
-            if (startup.get()) add("su" to "su")
-            add("v" to "v=2")
+    /** The value of the `CMCD=` query argument. Percent-encoding is applied by the URI builder. */
+    internal fun queryValue(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): String =
+        CmcdEncoder.encode(requestKeys(ot, snapshot))
+
+    /** The request-mode keys for one request, before serialization. */
+    internal fun requestKeys(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): Map<String, CmcdValue> =
+        buildMap {
+            put("bl", CmcdValue.Integer(roundToNearest(snapshot.bufferLengthMs.coerceAtLeast(0L), BL_STEP_MS)))
+            bitrateFor(ot, snapshot)?.let { put("br", CmcdValue.Integer(it)) }
+            put("bs", CmcdValue.Flag(snapshot.bufferStarved))
+            put("cid", CmcdValue.Str(contentId))
+            snapshot.measuredThroughputKbps?.takeIf { it > 0 }?.let {
+                put("mtp", CmcdValue.Integer(roundToNearest(it, MTP_STEP_KBPS)))
+            }
+            put("ot", CmcdValue.Token(ot.code))
+            put("sf", CmcdValue.Token(streamingFormat))
+            put("sid", CmcdValue.Str(sessionId))
+            put("st", CmcdValue.Token(streamType.code))
+            put("su", CmcdValue.Flag(startup.get()))
+            REQUEST_MODE_VERSION?.let { put("v", CmcdValue.Integer(it)) }
         }
-        return pairs.sortedBy { it.first }.joinToString(",") { it.second }
+
+    /** `br` is the bitrate of the object requested, so only media objects carry it. */
+    private fun bitrateFor(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): Long? {
+        val kbps = when (ot) {
+            CmcdObjectType.VIDEO, CmcdObjectType.INIT -> snapshot.videoBitrateKbps
+            CmcdObjectType.AUDIO -> snapshot.audioBitrateKbps
+            CmcdObjectType.MANIFEST, CmcdObjectType.OTHER -> null
+        }
+        return kbps?.takeIf { it > 0 }
     }
 
     internal fun objectTypeForSegment(lastSegment: String?): CmcdObjectType {
@@ -108,7 +136,21 @@ internal class CmcdSession(
         }
     }
 
+    private fun roundToNearest(value: Long, step: Long): Long = (value + step / 2) / step * step
+
     private companion object {
         const val QUERY_KEY = "CMCD"
+
+        /**
+         * The `v` key sent in request mode. Null means CMCD v1, which carries no `v`. Agreed with
+         * bunny.net: request mode stays on v1, v2 is event mode only.
+         */
+        val REQUEST_MODE_VERSION: Long? = null
+
+        /** CTA-5004: `bl` is rounded to the nearest 100 ms. */
+        const val BL_STEP_MS = 100L
+
+        /** CTA-5004: `mtp` is rounded to the nearest 100 kbps. */
+        const val MTP_STEP_KBPS = 100L
     }
 }

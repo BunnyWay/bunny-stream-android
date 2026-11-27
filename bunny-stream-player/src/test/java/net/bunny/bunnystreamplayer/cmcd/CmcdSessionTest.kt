@@ -6,11 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Verifies the CMCD **v2** `CMCD=` query string produced by [CmcdSession] — the CMCD field set is
- * byte-compatible with the iOS `CMCDHeaderBuilder` (`sid`, `cid`, `sf=h`, `st`, `v=2`, `bl`, `su`,
- * `bs`, `ot`; only `sid`/`cid` quoted) and follows CTA-5004 query encoding (single `CMCD=`,
- * alphabetically ordered). Uses the Uri-free helpers so no Android framework (or Robolectric) is
- * needed.
+ * Verifies the CMCD request-mode `CMCD=` query string produced by [CmcdSession]: CMCD **v1** (no
+ * `v` key, as agreed with bunny.net), keys `bl`, `br`, `bs`, `cid`, `mtp`, `ot`, `sf`, `sid`, `st`,
+ * `su`, RFC 8941 encoded and alphabetically ordered. Uses the Uri-free helpers so no Android
+ * framework (or Robolectric) is needed.
  */
 class CmcdSessionTest {
 
@@ -30,12 +29,38 @@ class CmcdSessionTest {
     )
 
     @Test
-    fun `query value is alphabetically ordered with quoting and v2`() {
-        // Manifest, startup, calm buffer -> keys bl,cid,ot,sf,sid,st,su,v (alphabetical), bl=0.
+    fun `query value is alphabetically ordered with quoting and no version key`() {
+        // Manifest, startup, calm buffer -> keys bl,cid,ot,sf,sid,st,su (alphabetical), bl=0.
         val s = session(CmcdStreamType.LIVE) { CmcdPlayerSnapshot(0, false) }
         assertEquals(
-            "bl=0,cid=\"$cid\",ot=m,sf=h,sid=\"$sid\",st=l,su,v=2",
+            "bl=0,cid=\"$cid\",ot=m,sf=h,sid=\"$sid\",st=l,su",
             s.queryValueForSegment("live.m3u8"),
+        )
+    }
+
+    @Test
+    fun `request mode is CMCD v1 - no v key on any request`() {
+        val s = session { CmcdPlayerSnapshot(bufferLengthMs = 4_000, videoBitrateKbps = 2_500) }
+        for (segment in listOf("master.m3u8", "init.mp4", "seg0.ts", "audio.m4a", "seg1.ts")) {
+            val keys = s.queryValueForSegment(segment).split(",").map { it.substringBefore('=') }
+            assertFalse("$segment carries no v", "v" in keys)
+        }
+    }
+
+    @Test
+    fun `live segment carries every agreed request mode key`() {
+        val s = session(CmcdStreamType.LIVE) {
+            CmcdPlayerSnapshot(
+                bufferLengthMs = 3_449,
+                bufferStarved = true,
+                videoBitrateKbps = 2_500,
+                audioBitrateKbps = 128,
+                measuredThroughputKbps = 12_345,
+            )
+        }
+        assertEquals(
+            "bl=3400,br=2500,bs,cid=\"$cid\",mtp=12300,ot=v,sf=h,sid=\"$sid\",st=l,su",
+            s.queryValueForSegment("segment_1.ts"),
         )
     }
 
@@ -64,26 +89,45 @@ class CmcdSessionTest {
     }
 
     @Test
-    fun `buffer length and bs on a starved segment, su drops after the first segment`() {
-        val s = session(CmcdStreamType.VOD) { CmcdPlayerSnapshot(bufferLengthMs = 1200, bufferStarved = true) }
-        // First (segment) request: su still present, bs present, ot=v.
-        assertEquals(
-            "bl=1200,bs,cid=\"$cid\",ot=v,sf=h,sid=\"$sid\",st=v,su,v=2",
-            s.queryValueForSegment("segment_1.ts"),
-        )
-        // Second request: su gone.
-        assertEquals(
-            "bl=1200,bs,cid=\"$cid\",ot=v,sf=h,sid=\"$sid\",st=v,v=2",
-            s.queryValueForSegment("segment_2.ts"),
-        )
+    fun `buffer length is rounded to the nearest 100 ms`() {
+        fun bl(ms: Long) = session { CmcdPlayerSnapshot(bufferLengthMs = ms) }
+            .queryValueForSegment("live.m3u8").substringBefore(',')
+        assertEquals("bl=0", bl(49))
+        assertEquals("bl=100", bl(50))
+        assertEquals("bl=1200", bl(1_234))
+        assertEquals("bl=0", bl(-5))
+    }
+
+    @Test
+    fun `br is the video bitrate on video and init, the audio bitrate on audio, absent on manifests`() {
+        val snapshot = CmcdPlayerSnapshot(videoBitrateKbps = 2_500, audioBitrateKbps = 128)
+        assertTrue(session { snapshot }.queryValueForSegment("seg.ts").contains(",br=2500,"))
+        assertTrue(session { snapshot }.queryValueForSegment("init.mp4").contains(",br=2500,"))
+        assertTrue(session { snapshot }.queryValueForSegment("audio.m4a").contains(",br=128,"))
+        assertFalse(session { snapshot }.queryValueForSegment("live.m3u8").contains("br="))
+        assertFalse(session { snapshot }.queryValueForSegment("license.key").contains("br="))
+    }
+
+    @Test
+    fun `br and mtp are left out while unknown`() {
+        val value = session { CmcdPlayerSnapshot(videoBitrateKbps = null, measuredThroughputKbps = 0) }
+            .queryValueForSegment("seg.ts")
+        assertFalse(value.contains("br="))
+        assertFalse(value.contains("mtp="))
+    }
+
+    @Test
+    fun `mtp is rounded to the nearest 100 kbps`() {
+        assertTrue(session { CmcdPlayerSnapshot(measuredThroughputKbps = 5_050) }.queryValueForSegment("live.m3u8").contains(",mtp=5100,"))
+        assertTrue(session { CmcdPlayerSnapshot(measuredThroughputKbps = 5_049) }.queryValueForSegment("live.m3u8").contains(",mtp=5000,"))
     }
 
     @Test
     fun `su survives manifests and the first segment then drops`() {
         val s = session { CmcdPlayerSnapshot(bufferLengthMs = 10) }
-        assertTrue("master manifest keeps su", s.queryValueForSegment("master.m3u8").contains(",su,"))
-        assertTrue("media manifest keeps su", s.queryValueForSegment("chunklist.m3u8").contains(",su,"))
-        assertTrue("first segment keeps su", s.queryValueForSegment("seg0.ts").contains(",su,"))
+        assertTrue("master manifest keeps su", s.queryValueForSegment("master.m3u8").endsWith(",su"))
+        assertTrue("media manifest keeps su", s.queryValueForSegment("chunklist.m3u8").endsWith(",su"))
+        assertTrue("first segment keeps su", s.queryValueForSegment("seg0.ts").endsWith(",su"))
         assertFalse("second segment drops su", s.queryValueForSegment("seg1.ts").contains("su"))
     }
 
