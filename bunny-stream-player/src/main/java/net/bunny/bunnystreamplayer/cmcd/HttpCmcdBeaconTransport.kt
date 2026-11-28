@@ -1,6 +1,7 @@
 package net.bunny.bunnystreamplayer.cmcd
 
 import android.util.Log
+import net.bunny.api.CmcdConfig
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
@@ -14,15 +15,11 @@ import java.util.Base64
  *   null for production.
  */
 internal data class CmcdEventEndpoint(
-    val endpoint: String = DEFAULT_ENDPOINT,
+    val endpoint: String = CmcdConfig.DEFAULT_EVENT_ENDPOINT,
     val basicAuthUser: String? = null,
     val basicAuthPassword: String? = null,
 ) {
     override fun toString(): String = "CmcdEventEndpoint(endpoint=$endpoint, basicAuth=${basicAuthUser != null})"
-
-    internal companion object {
-        const val DEFAULT_ENDPOINT = "https://player.mediadelivery.net/cmcd"
-    }
 }
 
 /**

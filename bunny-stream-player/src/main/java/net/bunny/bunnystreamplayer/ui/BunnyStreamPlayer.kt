@@ -979,6 +979,8 @@ class BunnyStreamPlayer @JvmOverloads constructor(
             // license themselves without the Referer header the local player sends.
             token = token,
             expires = expires,
+            // CMCD follows the instance this view plays from, like the User-Agent above.
+            cmcd = runCatching { sdk.config.cmcd }.getOrNull(),
         )
         playerView.bunnyPlayer = bunnyPlayer
 

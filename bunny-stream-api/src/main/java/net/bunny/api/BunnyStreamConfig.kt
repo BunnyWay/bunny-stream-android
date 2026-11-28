@@ -46,12 +46,15 @@ public data class BunnyStreamIntegrator(
  * @param integrator optional identifier of the framework wrapping the SDK. When set, it is appended
  *   to the SDK's User-Agent header as
  *   `<platform User-Agent> bunny-stream-android/<version> (<device type>) <name>/<version>`.
+ * @param cmcd Common Media Client Data settings for playback from this instance: request mode
+ *   (on by default) and CMCD v2 event mode (off by default). See [CmcdConfig].
  */
 data class BunnyStreamConfig(
     val accessKey: String? = null,
     val libraryId: Long,
     val baseApi: String = BuildConfig.BASE_API,
     val integrator: BunnyStreamIntegrator? = null,
+    val cmcd: CmcdConfig = CmcdConfig(),
 ) {
     init {
         // Null is the deliberate "playback only" choice. A blank string is not: it is almost
@@ -96,7 +99,7 @@ data class BunnyStreamConfig(
      */
     override fun toString(): String =
         "BunnyStreamConfig(accessKey=${accessKey?.let { "${it.take(KEPT_KEY_CHARS)}…" }}, " +
-            "libraryId=$libraryId, baseApi=$baseApi, integrator=$integrator)"
+            "libraryId=$libraryId, baseApi=$baseApi, integrator=$integrator, cmcd=$cmcd)"
 
     private companion object {
         /** How much of the key survives rendering — enough to tell two of them apart, no more. */

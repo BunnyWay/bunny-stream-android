@@ -134,6 +134,14 @@ public fun BunnyLiveStreamPlayer(
     // source) still report the configured instance's User-Agent, integrator suffix included.
     val mediaUserAgent = bunny?.config?.userAgent
         ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
+    // CMCD v2 event mode: a stream that has not started yet is reported as waiting, in the session
+    // the player continues once it plays.
+    CmcdWaitingEffect(
+        streamId = streamId,
+        waiting = state.isWaitingForLive(),
+        config = bunny?.config?.cmcd ?: BunnyStreamApi.getInstanceOrNull()?.config?.cmcd,
+        userAgent = mediaUserAgent,
+    )
     // Bumped after a mid-live playback failure once the VM confirmed the stream is still live —
     // forces the surface to rebuild the player from the live edge even on an unchanged URL.
     val rebuildToken by viewModel.playerRebuildToken.collectAsStateWithLifecycle()

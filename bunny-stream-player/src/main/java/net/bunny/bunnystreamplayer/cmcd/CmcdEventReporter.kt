@@ -44,16 +44,23 @@ internal data class CmcdEventContext(
  * Not thread-safe: call every method from one thread.
  *
  * @param context read for every record: playhead and the player snapshot (`bl`, `br`, `mtp`).
+ *   See [context].
  * @param sink receives each record and whether it should be sent right away (`ps`, `e`) rather
  *   than with the next batch.
  */
 internal class CmcdEventReporter(
-    private val sessionId: String,
+    val sessionId: String,
     private val contentId: String,
     private val streamType: CmcdStreamType,
-    private val context: () -> CmcdEventContext,
+    context: () -> CmcdEventContext,
     private val sink: (record: String, urgent: Boolean) -> Unit,
 ) {
+    /**
+     * Read for every record. Settable so the player can point a reporter it takes over from the
+     * live screen at its own playhead and snapshot.
+     */
+    var context: () -> CmcdEventContext = context
+
     /** The state the last `ps` reported; null before the first one. */
     var state: CmcdPlayState? = null
         private set

@@ -162,6 +162,34 @@ the Bunny dashboard (Stream > your library > Player). Both players apply those s
 automatically; the video player also accepts custom control icons in code
 ([Play a video](docs/guides/play-a-video.md#appearance)).
 
+## Playback analytics (CMCD)
+
+The players report Common Media Client Data (CTA-5004) to Bunny so playback quality can be
+measured on its side. No personal data is sent: a random per-playback session id, the video or
+stream id and playback figures (buffer, bitrate, throughput, player state).
+
+- **Request mode** (on by default): a `CMCD=` query parameter on every manifest and segment
+  request, CMCD v1.
+- **Event mode** (off by default): CMCD v2 beacons to Bunny's collector with the player state
+  and events: play state changes, a heartbeat every 30 s, bitrate changes, fatal errors, and,
+  for a live stream that has not started yet, a "waiting" event every 30 s. Records of one
+  playback share a session id with its media requests.
+
+Both are set per instance:
+
+```kotlin
+BunnyStreamApi.initialize(
+    context,
+    BunnyStreamConfig(
+        libraryId = 12345L,
+        cmcd = CmcdConfig(eventMode = true),
+    ),
+)
+```
+
+`CmcdConfig(requestMode = false)` turns the query parameter off. `eventEndpoint` and
+`eventBasicAuth` point event mode at another collector, such as a staging one Bunny gives you.
+
 ## Security notes
 
 For token-protected libraries pass `token`/`expires` to the players and sign tokens on your
