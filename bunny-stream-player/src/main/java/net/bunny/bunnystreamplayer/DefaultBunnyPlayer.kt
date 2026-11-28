@@ -42,7 +42,9 @@ import com.google.ads.interactivemedia.v3.api.AdErrorEvent
 import com.google.ads.interactivemedia.v3.api.AdEvent
 import com.google.ads.interactivemedia.v3.api.ImaSdkFactory
 import net.bunny.bunnystreamplayer.ads.adTagUrlOrNull
+import net.bunny.bunnystreamplayer.cmcd.CmcdBeaconSender
 import net.bunny.bunnystreamplayer.cmcd.CmcdEventContext
+import net.bunny.bunnystreamplayer.cmcd.CmcdEventEndpoint
 import net.bunny.bunnystreamplayer.cmcd.CmcdEventReporter
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlaybackObserver
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayerSnapshot
@@ -50,6 +52,9 @@ import net.bunny.bunnystreamplayer.cmcd.CmcdResolver
 import net.bunny.bunnystreamplayer.cmcd.CmcdSession
 import net.bunny.bunnystreamplayer.cmcd.CmcdStateTracker
 import net.bunny.bunnystreamplayer.cmcd.CmcdStreamType
+import net.bunny.bunnystreamplayer.cmcd.HttpCmcdBeaconTransport
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import com.google.android.gms.cast.framework.CastState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +183,19 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         private set
     private var cmcdPlaybackObserver: CmcdPlaybackObserver? = null
     private var cmcdIntervalJob: Job? = null
+
+    /**
+     * Where CMCD v2 event-mode beacons go; null keeps event mode off, records are then only logged.
+     * Off by default until the public configuration lands.
+     */
+    @Volatile
+    internal var cmcdEventEndpoint: CmcdEventEndpoint? = null
+    private var cmcdSender: CmcdBeaconSender? = null
+    private var cmcdSenderEndpoint: CmcdEventEndpoint? = null
+    private var cmcdBeaconExecutor: ExecutorService? = null
+
+    /** User-Agent of the current playback's media requests, reused for beacons. */
+    private var cmcdUserAgent: String? = null
 
     // Throughput estimate behind CMCD `mtp`. The same instance is handed to the ExoPlayer, so the
     // value is the one adaptive track selection works from.
@@ -620,7 +638,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             contentId = session.contentId,
             streamType = session.streamType,
             context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) },
-            sink = { record, urgent -> Log.d(TAG, "CMCD event${if (urgent) " (urgent)" else ""}: $record") },
+            sink = { record, urgent ->
+                Log.d(TAG, "CMCD event${if (urgent) " (urgent)" else ""}: $record")
+                cmcdBeaconSender()?.enqueue(record, urgent)
+            },
         )
         val tracker = CmcdStateTracker(
             onStateChange = { _, to, at -> reporter.onStateChange(to, at) },
@@ -633,15 +654,36 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             while (isActive) {
                 delay(CmcdEventReporter.INTERVAL_MS)
                 reporter.onInterval(System.currentTimeMillis())
+                cmcdSender?.flush()
             }
         }
     }
 
+    /** Ends event tracking of the current playback and sends what it left in the buffer. */
     private fun stopCmcdStateTracking() {
         cmcdIntervalJob?.cancel()
         cmcdIntervalJob = null
         cmcdPlaybackObserver?.detach()
         cmcdPlaybackObserver = null
+        cmcdSender?.flush()
+    }
+
+    /**
+     * The beacon sender, created on first use while event mode is on ([cmcdEventEndpoint] set) and
+     * rebuilt when the endpoint changes. One per player, so records that failed to go out survive
+     * a change of video and are retried with the next playback's flushes.
+     */
+    private fun cmcdBeaconSender(): CmcdBeaconSender? {
+        val endpoint = cmcdEventEndpoint ?: return null
+        val existing = cmcdSender
+        if (existing != null && cmcdSenderEndpoint == endpoint) return existing
+        val executor = cmcdBeaconExecutor ?: Executors.newSingleThreadExecutor { r ->
+            Thread(r, "bunny-cmcd-beacons").apply { isDaemon = true }
+        }.also { cmcdBeaconExecutor = it }
+        return CmcdBeaconSender(HttpCmcdBeaconTransport(endpoint, cmcdUserAgent), executor).also {
+            cmcdSender = it
+            cmcdSenderEndpoint = endpoint
+        }
     }
 
     /** Wraps [http] so every media request gets a CMCD v1 `?CMCD=` query param. */
@@ -809,9 +851,11 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
                 // The view passes the User-Agent of the instance it plays from, so media requests
                 // carry the same integrator identification as that instance's API/upload calls.
                 // Fall back to the process-default instance, then to a generic player agent.
-                userAgent
-                    ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
-                    ?: Util.getUserAgent(context, "BunnyStreamPlayer"),
+                (
+                    userAgent
+                        ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
+                        ?: Util.getUserAgent(context, "BunnyStreamPlayer")
+                    ).also { cmcdUserAgent = it },
             )
             .setTransferListener(transferListener)
 
@@ -1305,6 +1349,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         currentPlayer?.stop()
 
         stopCmcdStateTracking()
+        // The last flush (just queued) still runs; the executor takes nothing after it.
+        cmcdBeaconExecutor?.shutdown()
+        cmcdBeaconExecutor = null
+        cmcdSender = null
         localPlayer?.release()
         localPlayer = null
         releaseAdsLoader()
