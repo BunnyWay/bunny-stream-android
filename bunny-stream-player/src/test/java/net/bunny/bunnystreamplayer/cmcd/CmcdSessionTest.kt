@@ -156,4 +156,14 @@ class CmcdSessionTest {
         assertTrue(session().queryValueForSegment("audio.m4a").contains(",ot=a,"))
         assertTrue(session().queryValueForSegment("init.mp4").contains(",ot=i,"))
     }
+
+    @Test
+    fun `d is the duration of audio and video segments, absent elsewhere or while unknown`() {
+        assertTrue(session().queryValueForSegment("seg.ts", 4_004).contains(",d=4004,"))
+        assertTrue(session().queryValueForSegment("audio.m4a", 6_000).contains(",d=6000,"))
+        assertFalse(session().queryValueForSegment("live.m3u8", 4_004).contains(",d="))
+        assertFalse(session().queryValueForSegment("init.mp4", 4_004).contains(",d="))
+        assertFalse(session().queryValueForSegment("seg.ts", null).contains(",d="))
+        assertFalse(session().queryValueForSegment("seg.ts", 0).contains(",d="))
+    }
 }

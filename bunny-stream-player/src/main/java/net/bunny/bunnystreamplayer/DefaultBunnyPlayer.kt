@@ -51,6 +51,8 @@ import net.bunny.bunnystreamplayer.cmcd.CmcdPlaybackObserver
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayerSnapshot
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayState
 import net.bunny.bunnystreamplayer.cmcd.CmcdResolver
+import net.bunny.bunnystreamplayer.cmcd.CmcdPlaylistDataSource
+import net.bunny.bunnystreamplayer.cmcd.CmcdSegmentDurations
 import net.bunny.bunnystreamplayer.cmcd.CmcdSession
 import net.bunny.bunnystreamplayer.cmcd.CmcdStateTracker
 import net.bunny.bunnystreamplayer.cmcd.CmcdStreamType
@@ -649,7 +651,8 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             )
         val tracker = CmcdStateTracker(
             onStateChange = { _, to, at ->
-                reporter.onStateChange(to, at)
+                val errorCode = if (to == CmcdPlayState.FATAL) player.playerError?.errorCodeName else null
+                reporter.onStateChange(to, at, errorCode)
                 // A failed playback is usually retried (the live screen's recovery loop rebuilds the
                 // player); parking the session lets the retry continue it instead of opening a new
                 // one. Recovering in place takes it off the parking again.
@@ -698,6 +701,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // A new playback starts from a clean snapshot: the previous video's buffer and bitrate
         // must not leak into this one's first requests.
         cmcdSnapshot = CmcdPlayerSnapshot()
+        val durations = CmcdSegmentDurations()
         val pendingSessionId = CmcdPendingSessions.peek(contentId)?.sessionId
         val session = CmcdSession(
             contentId = contentId,
@@ -705,10 +709,16 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             streamingFormat = streamingFormat,
             sessionId = pendingSessionId ?: UUID.randomUUID().toString(),
             snapshotProvider = { cmcdSnapshot },
+            segmentDurationMs = durations::durationMs,
         )
         cmcdSession = session
         if (!cmcdConfig.requestMode) return http
-        return ResolvingDataSource.Factory(http, CmcdResolver(session, contentHost))
+        // The playlist tap sits outside the resolver, so it sees each request's own URL: the same
+        // one segment URLs are resolved against, and the one `d` is looked up by.
+        return CmcdPlaylistDataSource.Factory(
+            ResolvingDataSource.Factory(http, CmcdResolver(session, contentHost)),
+            durations,
+        )
     }
 
     private fun checkForSavedPosition(videoId: String) {

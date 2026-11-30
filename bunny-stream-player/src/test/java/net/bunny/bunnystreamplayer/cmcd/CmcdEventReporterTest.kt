@@ -131,4 +131,18 @@ class CmcdEventReporterTest {
             sent.single().record,
         )
     }
+
+    @Test
+    fun `a fatal error's e record carries the error code as ec, its ps does not`() {
+        reporter().onStateChange(CmcdPlayState.FATAL, 10, errorCode = "ERROR_CODE_IO_BAD_HTTP_STATUS")
+        val (ps, e) = sent.map { keys(it.record) }
+        assertEquals("(\"ERROR_CODE_IO_BAD_HTTP_STATUS\")", e["ec"])
+        assertFalse("ec" in ps)
+    }
+
+    @Test
+    fun `a fatal error without a code sends no ec`() {
+        reporter().onStateChange(CmcdPlayState.FATAL, 10)
+        assertTrue(sent.none { "ec" in keys(it.record) })
+    }
 }

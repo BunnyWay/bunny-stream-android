@@ -38,7 +38,8 @@ internal data class CmcdEventContext(
  *
  * Events:
  *  - `ps` on every (debounced) state change from [CmcdStateTracker], sent urgently;
- *  - `e` on a fatal error, right after its `ps`, sent urgently;
+ *  - `e` on a fatal error, right after its `ps`, sent urgently, with the player's error code as
+ *    `ec` when there is one;
  *  - `bc` on a video bitrate change;
  *  - `t` on every [onInterval] while a playback is active (not ended or failed);
  *  - `ce` with `cen="waiting"` when waiting for a live stream starts and on every [onInterval]
@@ -75,11 +76,12 @@ internal class CmcdEventReporter(
 
     private var sequence = 0L
 
-    fun onStateChange(state: CmcdPlayState, atMs: Long) {
+    /** @param errorCode for [CmcdPlayState.FATAL], the player's error code, sent as `ec`. */
+    fun onStateChange(state: CmcdPlayState, atMs: Long, errorCode: String? = null) {
         this.state = state
         waiting = false
         emit(CmcdEventType.PLAY_STATE, atMs, urgent = true)
-        if (state == CmcdPlayState.FATAL) emit(CmcdEventType.ERROR, atMs, urgent = true)
+        if (state == CmcdPlayState.FATAL) emit(CmcdEventType.ERROR, atMs, urgent = true, errorCode = errorCode)
     }
 
     fun onBitrateChange(toKbps: Long, atMs: Long) {
@@ -116,10 +118,11 @@ internal class CmcdEventReporter(
         bitrateKbps: Long? = null,
         customName: String? = null,
         waitingRecord: Boolean = false,
+        errorCode: String? = null,
     ) {
         val reportedState = if (waitingRecord) null else state ?: return
         sequence += 1
-        sink(CmcdEncoder.encode(record(type, atMs, reportedState, bitrateKbps, customName)), urgent)
+        sink(CmcdEncoder.encode(record(type, atMs, reportedState, bitrateKbps, customName, errorCode)), urgent)
     }
 
     internal fun record(
@@ -128,12 +131,17 @@ internal class CmcdEventReporter(
         sta: CmcdPlayState?,
         bitrateKbps: Long?,
         customName: String?,
+        errorCode: String? = null,
     ): Map<String, CmcdValue> {
         val ctx = context()
         return buildMap {
             put("cid", CmcdValue.Str(contentId))
             customName?.let { put("cen", CmcdValue.Str(it)) }
             put("e", CmcdValue.Token(type.code))
+            // CMCD v2 `ec` is an inner list of error code strings.
+            errorCode?.takeIf { it.isNotBlank() }?.let {
+                put("ec", CmcdValue.InnerList(listOf(CmcdValue.Str(it))))
+            }
             put("sid", CmcdValue.Str(sessionId))
             put("sn", CmcdValue.Integer(sequence))
             put("st", CmcdValue.Token(streamType.code))

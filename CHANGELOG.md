@@ -14,12 +14,13 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 - CMCD v2 event mode: with `BunnyStreamConfig(cmcd = CmcdConfig(eventMode = true))` the players
   send Common Media Client Data beacons to Bunny's collector: play state changes, a heartbeat
-  every 30 s, bitrate changes and fatal errors, and, while a live stream has not started yet, a
-  "waiting" event every 30 s. A playback's beacons and its media requests share one session id,
-  and a live stream keeps the session from waiting through playback, including the retries while
-  the stream comes up and any retry within a minute of a failure. Beacons are batched, retried
-  when they fail and capped at 500 waiting records. Off by default; `eventEndpoint` and
-  `eventBasicAuth` point it at another collector, such as a staging one.
+  every 30 s, bitrate changes and fatal errors with the player's error code, and, while a live
+  stream has not started yet, a "waiting" event every 30 s. A playback's beacons and its media
+  requests share one session id, and a live stream keeps the session from waiting through
+  playback, including the retries while the stream comes up and any retry within a minute of a
+  failure. Beacons are batched, retried when they fail and capped at 500 waiting records. Off by
+  default; `eventEndpoint` and `eventBasicAuth` point it at another collector, such as a staging
+  one.
 - `CmcdConfig(requestMode = false)` turns off the `?CMCD=` query on media requests, which stays
   on by default. `BunnyPlayer.playVideo` takes the instance's `cmcd` settings; when you call it
   yourself and leave it out, the default instance's settings apply.
@@ -31,10 +32,11 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.
 - CMCD on media requests (the `?CMCD=` query on manifests and segments) is now CMCD v1, matching
-  what the Bunny CDN reads: the `v=2` key is gone. Two keys are new: `br`, the encoded bitrate of
-  the video or audio segment requested, and `mtp`, the measured throughput. `bl` and `mtp` are
-  rounded to 100 ms and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941
-  dictionary. Nothing to change in your app.
+  what the Bunny CDN reads: the `v=2` key is gone. Three keys are new: `br`, the encoded bitrate
+  of the video or audio segment requested, `mtp`, the measured throughput, and `d`, the duration
+  of an audio or video segment, read from its HLS playlist. `bl` and `mtp` are rounded to 100 ms
+  and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941 dictionary.
+  Nothing to change in your app.
 
 ### Fixed
 

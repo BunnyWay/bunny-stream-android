@@ -50,7 +50,7 @@ internal data class CmcdPlayerSnapshot(
  *
  * Request mode sends CMCD **v1**: as agreed with bunny.net, the query stays on v1 and only event
  * mode moves to v2. A v1 payload carries no `v` key (v1 is the default). Keys: `bl`, `br`, `bs`,
- * `cid`, `mtp`, `ot`, `sf`, `sid`, `st`, `su`, serialized as an RFC 8941 dictionary by
+ * `cid`, `d`, `mtp`, `ot`, `sf`, `sid`, `st`, `su`, serialized as an RFC 8941 dictionary by
  * [CmcdEncoder] (keys sorted, strings quoted, flags bare).
  *
  * @param contentId the CMCD `cid`, the video/stream guid.
@@ -59,6 +59,8 @@ internal data class CmcdPlayerSnapshot(
  * @param sessionId the CMCD `sid`. Defaults to a random UUID, stable for the session.
  * @param snapshotProvider supplies the player state at request time. Must be thread-safe: it is
  *   invoked from ExoPlayer loader threads.
+ * @param segmentDurationMs the duration of the segment at a request URL (`d`), null when unknown.
+ *   Must be thread-safe, like [snapshotProvider].
  */
 internal class CmcdSession(
     val contentId: String,
@@ -66,6 +68,7 @@ internal class CmcdSession(
     val streamingFormat: String = "h",
     val sessionId: String = UUID.randomUUID().toString(),
     private val snapshotProvider: () -> CmcdPlayerSnapshot = { CmcdPlayerSnapshot() },
+    private val segmentDurationMs: (url: String) -> Long? = { null },
 ) {
     /** `su` is emitted until the first media segment (non-manifest) request is seen. */
     private val startup = AtomicBoolean(true)
@@ -77,33 +80,42 @@ internal class CmcdSession(
      * is idempotent.
      */
     fun appendCmcdQuery(uri: Uri): Uri {
-        val value = queryValueForSegment(uri.lastPathSegment)
+        val value = queryValueForSegment(uri.lastPathSegment, segmentDurationMs(uri.toString()))
         return uri.buildUpon().appendQueryParameter(QUERY_KEY, value).build()
     }
 
     /**
      * The `CMCD=` value for a request whose last path segment is [lastSegment]. Advances the startup
      * state when the segment is a media segment, so `su` appears on the initial manifests and the
-     * first segment, then drops, matching iOS.
+     * first segment, then drops, matching iOS. [durationMs] is the segment's duration (`d`), used
+     * only when the request is an audio or video segment.
      */
-    internal fun queryValueForSegment(lastSegment: String?): String {
+    internal fun queryValueForSegment(lastSegment: String?, durationMs: Long? = null): String {
         val ot = objectTypeForSegment(lastSegment)
-        val value = queryValue(ot, snapshotProvider())
+        val value = queryValue(ot, snapshotProvider(), durationMs)
         if (ot != CmcdObjectType.MANIFEST) startup.set(false)
         return value
     }
 
     /** The value of the `CMCD=` query argument. Percent-encoding is applied by the URI builder. */
-    internal fun queryValue(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): String =
-        CmcdEncoder.encode(requestKeys(ot, snapshot))
+    internal fun queryValue(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot, durationMs: Long? = null): String =
+        CmcdEncoder.encode(requestKeys(ot, snapshot, durationMs))
 
     /** The request-mode keys for one request, before serialization. */
-    internal fun requestKeys(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): Map<String, CmcdValue> =
+    internal fun requestKeys(
+        ot: CmcdObjectType,
+        snapshot: CmcdPlayerSnapshot,
+        durationMs: Long? = null,
+    ): Map<String, CmcdValue> =
         buildMap {
             put("bl", CmcdValue.Integer(cmcdBufferLength(snapshot.bufferLengthMs)))
             bitrateFor(ot, snapshot)?.let { put("br", CmcdValue.Integer(it)) }
             put("bs", CmcdValue.Flag(snapshot.bufferStarved))
             put("cid", CmcdValue.Str(contentId))
+            // `d` is the duration of the object requested: media segments only.
+            if (ot == CmcdObjectType.VIDEO || ot == CmcdObjectType.AUDIO) {
+                durationMs?.takeIf { it > 0 }?.let { put("d", CmcdValue.Integer(it)) }
+            }
             cmcdThroughput(snapshot.measuredThroughputKbps)?.let { put("mtp", CmcdValue.Integer(it)) }
             put("ot", CmcdValue.Token(ot.code))
             put("sf", CmcdValue.Token(streamingFormat))

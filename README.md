@@ -166,12 +166,14 @@ automatically; the video player also accepts custom control icons in code
 
 The players report Common Media Client Data (CTA-5004) to Bunny so playback quality can be
 measured on its side. No personal data is sent: a random per-playback session id, the video or
-stream id and playback figures (buffer, bitrate, throughput, player state).
+stream id and playback figures (buffer, bitrate, throughput, segment duration, player state,
+the player's error code on a fatal error).
 
 - **Request mode** (on by default): a `CMCD=` query parameter on every manifest and segment
   request, CMCD v1.
 - **Event mode** (off by default): CMCD v2 beacons to Bunny's collector with the player state
-  and events: play state changes, a heartbeat every 30 s, bitrate changes, fatal errors, and,
+  and events: play state changes, a heartbeat every 30 s, bitrate changes, fatal errors (with
+  the player's error code), and,
   for a live stream that has not started yet, a "waiting" event every 30 s. Records of one
   playback share a session id with its media requests.
 
