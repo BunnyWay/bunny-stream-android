@@ -42,7 +42,7 @@ class HttpCmcdBeaconTransportTest {
         val r = received.single()
         assertEquals("POST", r.method)
         assertEquals("e=ps,sn=1\ne=t,sn=2", r.body)
-        assertEquals(HttpCmcdBeaconTransport.CONTENT_TYPE, r.headers["Content-Type"])
+        assertEquals("application/cmcd", r.headers["Content-Type"])
         assertEquals("BunnyStream/4.3 (Android 16; Pixel)", r.headers["User-Agent"])
         assertNull(r.headers["Authorization"])
     }

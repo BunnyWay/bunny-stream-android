@@ -25,8 +25,9 @@ internal data class CmcdEventEndpoint(
 /**
  * Posts a batch of CMCD records, one per line, to [CmcdEventEndpoint.endpoint].
  *
- * A 2xx is delivered. A 4xx other than 408 and 429 means the collector will never take this batch,
- * so it is dropped instead of retried forever. Anything else (5xx, 408, 429, no network) is retried.
+ * A 2xx (the collector answers 202) is delivered. A 4xx other than 408 and 429 means the collector
+ * will never take this batch, so it is dropped instead of retried forever. Anything else (5xx, 408,
+ * 429, which the collector also sends when its buffer is full, or no network) is retried.
  */
 internal class HttpCmcdBeaconTransport(
     private val config: CmcdEventEndpoint,
@@ -76,10 +77,10 @@ internal class HttpCmcdBeaconTransport(
         const val DEFAULT_TIMEOUT_MS = 10_000
 
         /**
-         * Not confirmed with bunny.net yet: the collector's expected Content-Type is an open
-         * question in the iOS plan too. `text/cmcd` names the one-record-per-line CMCD text form.
+         * What Bunny's collector requires (its OpenAPI spec, CTA-5004-B event mode): any other
+         * type is refused with 415.
          */
-        const val CONTENT_TYPE = "text/cmcd"
+        const val CONTENT_TYPE = "application/cmcd"
 
         fun isDone(code: Int): Boolean = when (code) {
             in 200..299 -> true
