@@ -37,7 +37,7 @@ class CmcdEventReporterTest {
     fun `a play state record carries every required and recommended key, sorted`() {
         reporter().onStateChange(CmcdPlayState.PLAYING, atMs = 1_790_000_000_000)
         assertEquals(
-            "bl=8000,br=2500,cid=\"stream-guid\",e=ps,mtp=14300,pt=12345," +
+            "bl=(8000),br=(2500),cid=\"stream-guid\",e=ps,mtp=(14300),pt=12345," +
                 "sid=\"$sid\",sn=1,st=l,sta=p,ts=1790000000000,v=2",
             sent.single().record,
         )
@@ -69,7 +69,7 @@ class CmcdEventReporterTest {
         r.onStateChange(CmcdPlayState.PLAYING, 1)
         r.onBitrateChange(toKbps = 4_500, atMs = 2)
         val bc = sent.last()
-        assertEquals("4500", keys(bc.record)["br"])
+        assertEquals("(4500)", keys(bc.record)["br"])
         assertEquals("p", keys(bc.record)["sta"])
         assertFalse(bc.urgent)
     }
@@ -88,7 +88,7 @@ class CmcdEventReporterTest {
     }
 
     @Test
-    fun `waiting sends ce at once and on every interval, with sta w and no playback keys`() {
+    fun `waiting sends ce at once and on every interval, without sta or playback keys`() {
         val r = reporter()
         r.setWaiting(true, 100)
         r.setWaiting(true, 150) // already waiting, no extra record
@@ -97,10 +97,9 @@ class CmcdEventReporterTest {
         val first = keys(sent.first().record)
         assertEquals("ce", first["e"])
         assertEquals("\"waiting\"", first["cen"])
-        assertEquals("w", first["sta"])
         assertEquals("l", first["st"])
         assertEquals("2", first["v"])
-        for (absent in listOf("pt", "bl", "br", "mtp")) assertFalse("$absent on waiting", absent in first)
+        for (absent in listOf("sta", "pt", "bl", "br", "mtp")) assertFalse("$absent on waiting", absent in first)
         assertEquals(listOf("1", "2"), sent.map { keys(it.record)["sn"] })
     }
 
@@ -119,8 +118,17 @@ class CmcdEventReporterTest {
         context = CmcdEventContext(playheadMs = null, snapshot = CmcdPlayerSnapshot(bufferLengthMs = 0))
         reporter(CmcdStreamType.VOD).onStateChange(CmcdPlayState.STARTING, 5)
         val k = keys(sent.single().record)
-        assertEquals("0", k["bl"])
+        assertEquals("(0)", k["bl"])
         assertEquals("v", k["st"])
         for (absent in listOf("pt", "br", "mtp")) assertFalse("$absent while unknown", absent in k)
+    }
+
+    @Test
+    fun `a waiting record matches Bunny's example apart from sn`() {
+        reporter().setWaiting(true, 1_790_000_000_000)
+        assertEquals(
+            "cen=\"waiting\",cid=\"stream-guid\",e=ce,sid=\"$sid\",sn=1,st=l,ts=1790000000000,v=2",
+            sent.single().record,
+        )
     }
 }

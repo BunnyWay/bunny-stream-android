@@ -29,9 +29,12 @@ internal data class CmcdEventContext(
  * Builds CMCD v2 event-mode records for one playback session and hands them to [sink], one
  * serialized record per call. Sending (batching, retry, flush on background) is the sink's job.
  *
- * Records, each an RFC 8941 dictionary encoded by [CmcdEncoder]:
+ * Records, each an RFC 8941 dictionary encoded by [CmcdEncoder], as Bunny's analytics spec for
+ * mobile SDKs lays them out:
  *  - required: `sid`, `cid`, `e`, `ts`, `sta`, `st`;
- *  - recommended: `v=2`, `sn` (per-session sequence number, from 1), `pt`, `bl`, `br`, `mtp`.
+ *  - recommended: `v=2`, `sn` (per-session sequence number, from 1), `pt` (ms), and `bl`, `br`,
+ *    `mtp` as one-item inner lists, as CMCD v2 defines them (`bl=(21300)`). Request mode keeps
+ *    them plain integers, as CMCD v1 does.
  *
  * Events:
  *  - `ps` on every (debounced) state change from [CmcdStateTracker], sent urgently;
@@ -39,7 +42,8 @@ internal data class CmcdEventContext(
  *  - `bc` on a video bitrate change;
  *  - `t` on every [onInterval] while a playback is active (not ended or failed);
  *  - `ce` with `cen="waiting"` when waiting for a live stream starts and on every [onInterval]
- *    while it lasts, with `sta=w`.
+ *    while it lasts. Bunny's spec sends it without `sta`, since no playback exists yet, and
+ *    without the playback keys.
  *
  * Not thread-safe: call every method from one thread.
  *
@@ -102,7 +106,7 @@ internal class CmcdEventReporter(
     }
 
     private fun emitWaiting(nowMs: Long) {
-        emit(CmcdEventType.CUSTOM, nowMs, urgent = false, customName = WAITING_EVENT, sta = CmcdPlayState.WAITING)
+        emit(CmcdEventType.CUSTOM, nowMs, urgent = false, customName = WAITING_EVENT, waitingRecord = true)
     }
 
     private fun emit(
@@ -111,9 +115,9 @@ internal class CmcdEventReporter(
         urgent: Boolean,
         bitrateKbps: Long? = null,
         customName: String? = null,
-        sta: CmcdPlayState? = null,
+        waitingRecord: Boolean = false,
     ) {
-        val reportedState = sta ?: state ?: return
+        val reportedState = if (waitingRecord) null else state ?: return
         sequence += 1
         sink(CmcdEncoder.encode(record(type, atMs, reportedState, bitrateKbps, customName)), urgent)
     }
@@ -121,12 +125,11 @@ internal class CmcdEventReporter(
     internal fun record(
         type: CmcdEventType,
         atMs: Long,
-        sta: CmcdPlayState,
+        sta: CmcdPlayState?,
         bitrateKbps: Long?,
         customName: String?,
     ): Map<String, CmcdValue> {
         val ctx = context()
-        val playing = sta != CmcdPlayState.WAITING
         return buildMap {
             put("cid", CmcdValue.Str(contentId))
             customName?.let { put("cen", CmcdValue.Str(it)) }
@@ -134,19 +137,22 @@ internal class CmcdEventReporter(
             put("sid", CmcdValue.Str(sessionId))
             put("sn", CmcdValue.Integer(sequence))
             put("st", CmcdValue.Token(streamType.code))
-            put("sta", CmcdValue.Token(sta.code))
+            sta?.let { put("sta", CmcdValue.Token(it.code)) }
             put("ts", CmcdValue.Integer(atMs))
             put("v", CmcdValue.Integer(EVENT_MODE_VERSION))
-            if (playing) {
+            // A waiting record (no state) has no playback to describe.
+            if (sta != null) {
                 ctx.playheadMs?.takeIf { it >= 0 }?.let { put("pt", CmcdValue.Integer(it)) }
-                put("bl", CmcdValue.Integer(cmcdBufferLength(ctx.snapshot.bufferLengthMs)))
+                put("bl", innerList(cmcdBufferLength(ctx.snapshot.bufferLengthMs)))
                 (bitrateKbps ?: ctx.snapshot.videoBitrateKbps)?.takeIf { it > 0 }?.let {
-                    put("br", CmcdValue.Integer(it))
+                    put("br", innerList(it))
                 }
-                cmcdThroughput(ctx.snapshot.measuredThroughputKbps)?.let { put("mtp", CmcdValue.Integer(it)) }
+                cmcdThroughput(ctx.snapshot.measuredThroughputKbps)?.let { put("mtp", innerList(it)) }
             }
         }
     }
+
+    private fun innerList(value: Long) = CmcdValue.InnerList(listOf(CmcdValue.Integer(value)))
 
     internal companion object {
         const val EVENT_MODE_VERSION = 2L

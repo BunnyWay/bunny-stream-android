@@ -13,12 +13,6 @@ internal enum class CmcdPlayState(val code: String) {
     REBUFFERING("r"),
     ENDED("e"),
     FATAL("f"),
-
-    /**
-     * Waiting for a live stream to start (offline, countdown, trailer). Never derived from the
-     * player: [CmcdEventReporter] uses it for the `ce` "waiting" records sent before playback.
-     */
-    WAITING("w"),
 }
 
 /**
