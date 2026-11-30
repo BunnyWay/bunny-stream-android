@@ -1163,6 +1163,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     private fun failUnsupportedSecurityLevel(playerSettings: PlayerSettings, deviceLevel: Int?) {
         stopAutoSavePosition()
         currentPlayer?.stop()
+        stopCmcdStateTracking()
         currentPlayer?.clearMediaItems()
         mediaItem = null
         // Nothing of the previous video may linger on the time bar behind the error.
@@ -1422,6 +1423,9 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         saveCurrentPosition()
         stopAutoSavePosition()
         currentPlayer?.stop()
+        // A stopped engine only plays again through playVideo, which opens a new session. Without
+        // this, a view that went away left its session sending heartbeats until the next video.
+        stopCmcdStateTracking()
     }
 
     override fun seekTo(positionMs: Long) {
