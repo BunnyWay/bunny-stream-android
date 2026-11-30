@@ -658,6 +658,8 @@ class BunnyStreamPlayer @JvmOverloads constructor(
      * @param vastTagUrl the VAST or VMAP ad tag for this load. Defaults to the stream's tag from
      *                  [playData]. The live surface passes `null` when it reloads a URL whose ads
      *                  already played, so a refresh or a recovery does not show the pre-roll again.
+     * @param contentId the CMCD `cid`: the stream's own id. [streamId] can differ, e.g. the
+     *                  surface key the live screen uses for a stream's recording.
      */
     fun playLiveUrl(
         libraryId: Long,
@@ -670,6 +672,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
         isVodRecording: Boolean = false,
         startPositionMs: Long? = null,
         vastTagUrl: String? = playData?.vastTagUrl,
+        contentId: String = streamId,
     ) {
         Log.d(
             TAG,
@@ -720,6 +723,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
                 dvrEnabled -> CmcdStreamType.EVENT
                 else -> CmcdStreamType.LIVE
             },
+            contentId = contentId,
         )
 
         startPositionOverridesResume = startPositionMs != null && startPositionMs > 0L

@@ -42,6 +42,8 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 ### Fixed
 
+- The recording of an ended live stream reported its CMCD content id as `vod-<streamId>`. It now
+  sends the stream's own id, under which Bunny serves the recording.
 - A player used without an SDK instance (no `BunnyStreamApi.initialize`) sent Media3's generic
   `BunnyStreamPlayer/<app version>` User-Agent on media requests, without the device model or the
   SDK version. It now sends the same User-Agent as an instance does.

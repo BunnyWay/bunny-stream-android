@@ -174,6 +174,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     // loader threads.
     @Volatile
     private var cmcdStreamType: CmcdStreamType = CmcdStreamType.VOD
+
+    /** The CMCD `cid` of the next playback when it is not the video id. See [setCmcdStreamType]. */
+    @Volatile
+    private var cmcdContentIdOverride: String? = null
     @Volatile
     private var cmcdSnapshot: CmcdPlayerSnapshot = CmcdPlayerSnapshot()
     private var cmcdSnapshotJob: Job? = null
@@ -590,9 +594,13 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         Log.d(TAG, "Auto-save position stopped")
     }
 
-    /** Sets the CMCD `st` for subsequent playback (VOD -> v, live -> l, DVR live -> e). Internal. */
-    internal fun setCmcdStreamType(streamType: CmcdStreamType) {
+    /**
+     * Sets the CMCD `st` for subsequent playback (VOD -> v, live -> l, DVR live -> e) and, when the
+     * engine's video id is not the content's own id, the `cid` to report instead. Internal.
+     */
+    internal fun setCmcdStreamType(streamType: CmcdStreamType, contentId: String? = null) {
         cmcdStreamType = streamType
+        cmcdContentIdOverride = contentId
         // The cast receiver needs the same live/VOD distinction: a live
         // LoadRequest must carry STREAM_TYPE_LIVE for live UI on the TV.
         castMediaItemConverter.isLiveStream = streamType != CmcdStreamType.VOD
@@ -714,7 +722,11 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // must not leak into this one's first requests.
         cmcdSnapshot = CmcdPlayerSnapshot()
         val durations = CmcdSegmentDurations()
-        val pendingSessionId = CmcdPendingSessions.peek(contentId)?.sessionId
+        // A pending session continues only into the same kind of playback: the recording of an
+        // ended stream shares its id with the live edge, but it is a new playback.
+        val pendingSessionId = CmcdPendingSessions.peek(contentId)
+            ?.takeIf { (it.streamType == CmcdStreamType.VOD) == (cmcdStreamType == CmcdStreamType.VOD) }
+            ?.sessionId
         val session = CmcdSession(
             contentId = contentId,
             streamType = cmcdStreamType,
@@ -903,7 +915,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // supplies the DashMediaSource); DefaultMediaSourceFactory picks HLS vs DASH from the
         // MediaItem MIME below. Drives the CMCD `sf` too.
         val manifestFormat = ManifestFormat.fromUrl(playerSettings.videoUrl)
-        val cmcdContentId = video.id
+        val cmcdContentId = cmcdContentIdOverride ?: video.id
         val cmcdDataSourceFactory = buildCmcdDataSourceFactory(
             httpFactory,
             cmcdContentId,

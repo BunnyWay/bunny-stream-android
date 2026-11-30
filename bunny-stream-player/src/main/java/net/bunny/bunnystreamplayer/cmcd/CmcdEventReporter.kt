@@ -56,7 +56,7 @@ internal data class CmcdEventContext(
 internal class CmcdEventReporter(
     val sessionId: String,
     private val contentId: String,
-    private val streamType: CmcdStreamType,
+    val streamType: CmcdStreamType,
     context: () -> CmcdEventContext,
     sink: (record: String, urgent: Boolean) -> Unit,
 ) {

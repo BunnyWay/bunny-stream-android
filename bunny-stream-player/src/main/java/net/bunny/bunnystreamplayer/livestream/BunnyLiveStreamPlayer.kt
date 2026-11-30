@@ -274,6 +274,9 @@ public fun BunnyLiveStreamPlayer(
                         streamId = "vod-${streamId}",
                         title = "",
                         hlsUrl = s.hlsUrl,
+                        // The recording is served under the stream's own id; "vod-" only keys the
+                        // surface (ads, resume position) apart from the live edge.
+                        contentId = streamId,
                         playData = playData,
                         // The ended stream's recording is a fully seekable VOD — keep the timeline
                         // (dvrEnabled only describes the live time-shift capability).
@@ -627,6 +630,7 @@ private fun BunnyPlayerSurface(
     streamId: String,
     title: String,
     hlsUrl: String,
+    contentId: String = streamId,
     playData: LiveStreamPlayData? = null,
     dvrEnabled: Boolean = false,
     isVodRecording: Boolean = false,
@@ -706,6 +710,7 @@ private fun BunnyPlayerSurface(
                     dvrEnabled = dvrEnabled,
                     isVodRecording = isVodRecording,
                     vastTagUrl = adTagForLoad(),
+                    contentId = contentId,
                 )
                 lastUrlState.value = hlsUrl
                 lastPlayDataState.value = playData
@@ -768,6 +773,7 @@ private fun BunnyPlayerSurface(
                 isVodRecording = isVodRecording,
                 startPositionMs = startPositionMs,
                 vastTagUrl = adTagForLoad(),
+                contentId = contentId,
             )
             lastUrlState.value = hlsUrl
             lastPlayDataState.value = playData
