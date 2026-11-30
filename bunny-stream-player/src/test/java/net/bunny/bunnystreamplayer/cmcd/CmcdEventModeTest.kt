@@ -100,4 +100,18 @@ class CmcdEventModeTest {
         assertFalse(LiveStreamPlayerState.Loading.isWaitingForLive())
         assertFalse(LiveStreamPlayerState.VodPlay("https://x/vod.m3u8").isWaitingForLive())
     }
+
+    @Test
+    fun `the beacon url carries the pull zone and library, without overriding a configured one`() {
+        assertEquals(
+            "https://player.mediadelivery.net/cmcd?pullZoneId=6084509&videoLibraryId=694192",
+            CmcdConfig(eventMode = true).eventEndpointOrNull(6_084_509, 694_192)?.url,
+        )
+        assertEquals("https://player.mediadelivery.net/cmcd", CmcdConfig(eventMode = true).eventEndpointOrNull()?.url)
+        assertEquals(
+            "https://staging.example.com/cmcd?pullZoneId=1&videoLibraryId=694192",
+            CmcdConfig(eventMode = true, eventEndpoint = "https://staging.example.com/cmcd?pullZoneId=1")
+                .eventEndpointOrNull(6_084_509, 694_192)?.url,
+        )
+    }
 }

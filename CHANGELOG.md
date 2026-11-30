@@ -14,16 +14,18 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 - CMCD v2 event mode: with `BunnyStreamConfig(cmcd = CmcdConfig(eventMode = true))` the players
   send Common Media Client Data beacons to Bunny's collector: play state changes, a heartbeat
-  every 30 s, bitrate changes and fatal errors with the player's error code, and, while a live
-  stream has not started yet, a "waiting" event every 30 s. A playback's beacons and its media
-  requests share one session id, and a live stream keeps the session from waiting through
-  playback, including the retries while the stream comes up and any retry within a minute of a
-  failure. Beacons are batched, retried when they fail and capped at 500 waiting records. Off by
-  default; `eventEndpoint` and `eventBasicAuth` point it at another collector, such as a staging
-  one.
+  every 30 s, bitrate changes and fatal errors with the player's error code and HTTP status, and,
+  while a live stream has not started yet, a "waiting" event every 30 s. A playback's beacons and
+  its media requests share one session id, and a live stream keeps the session from waiting
+  through playback, including the retries while the stream comes up and any retry within a minute
+  of a failure. Beacons are batched, retried when they fail and capped at 500 waiting records.
+  Beacons name the library's pull zone, read from the `/play` endpoint. Off by default;
+  `eventEndpoint` and `eventBasicAuth` point it at another collector, such as a staging one.
 - `CmcdConfig(requestMode = false)` turns off the `?CMCD=` query on media requests, which stays
   on by default. `BunnyPlayer.playVideo` takes the instance's `cmcd` settings; when you call it
   yourself and leave it out, the default instance's settings apply.
+- `pullZoneId` on `VideoPlayData`, `LiveStreamPlayData` and `PlayerSettings`: the library's pull
+  zone, as the `/play` endpoints return it.
 - `BunnyStreamConfig.defaultUserAgent()` returns the SDK's User-Agent (OS version, device model,
   device type and SDK version) without an SDK instance.
 

@@ -145,4 +145,12 @@ class CmcdEventReporterTest {
         reporter().onStateChange(CmcdPlayState.FATAL, 10)
         assertTrue(sent.none { "ec" in keys(it.record) })
     }
+
+    @Test
+    fun `a fatal http error's e record carries the status as rc`() {
+        reporter().onStateChange(CmcdPlayState.FATAL, 10, errorCode = "ERROR_CODE_IO_BAD_HTTP_STATUS", responseCode = 403)
+        val (ps, e) = sent.map { keys(it.record) }
+        assertEquals("403", e["rc"])
+        assertFalse("rc" in ps)
+    }
 }

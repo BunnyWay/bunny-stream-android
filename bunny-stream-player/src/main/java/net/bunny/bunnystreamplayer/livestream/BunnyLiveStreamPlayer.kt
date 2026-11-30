@@ -141,6 +141,8 @@ public fun BunnyLiveStreamPlayer(
         waiting = state.isWaitingForLive(),
         config = bunny?.config?.cmcd ?: BunnyStreamApi.getInstanceOrNull()?.config?.cmcd,
         userAgent = mediaUserAgent,
+        pullZoneId = playData?.pullZoneId,
+        libraryId = libraryId,
     )
     // Bumped after a mid-live playback failure once the VM confirmed the stream is still live —
     // forces the surface to rebuild the player from the live edge even on an unchanged URL.

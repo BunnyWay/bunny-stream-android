@@ -120,6 +120,9 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         private const val THUMBNAILS_PER_IMAGE = 36
         private const val BITS_PER_KILOBIT = 1_000L
 
+        /** How far down an error's causes to look for the HTTP status behind it. */
+        private const val MAX_CAUSE_DEPTH = 8
+
         @Volatile
         private var instance: BunnyPlayer? = null
 
@@ -635,13 +638,16 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     private fun startCmcdStateTracking(player: ExoPlayer) {
         stopCmcdStateTracking()
         val session = cmcdSession ?: return
-        val endpoint = cmcdConfig.eventEndpointOrNull() ?: return
+        val endpoint = cmcdConfig.eventEndpointOrNull(playerSettings?.pullZoneId, currentLibraryId) ?: return
         val sender = CmcdBeacons.sender(endpoint, cmcdUserAgent)
         cmcdSender = sender
         val context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) }
         val reporter = CmcdPendingSessions.take(session.contentId)
             ?.takeIf { it.sessionId == session.sessionId }
-            ?.also { it.context = context }
+            ?.also {
+                it.context = context
+                it.sink = cmcdEventSink(sender)
+            }
             ?: CmcdEventReporter(
                 sessionId = session.sessionId,
                 contentId = session.contentId,
@@ -651,8 +657,8 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             )
         val tracker = CmcdStateTracker(
             onStateChange = { _, to, at ->
-                val errorCode = if (to == CmcdPlayState.FATAL) player.playerError?.errorCodeName else null
-                reporter.onStateChange(to, at, errorCode)
+                val error = if (to == CmcdPlayState.FATAL) player.playerError else null
+                reporter.onStateChange(to, at, error?.errorCodeName, error?.httpResponseCode())
                 // A failed playback is usually retried (the live screen's recovery loop rebuilds the
                 // player); parking the session lets the retry continue it instead of opening a new
                 // one. Recovering in place takes it off the parking again.
@@ -675,6 +681,12 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             }
         }
     }
+
+    /** The HTTP status of the request behind this error, when a bad status caused it. */
+    private fun Throwable.httpResponseCode(): Int? =
+        generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH)
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.responseCode
 
     /** Ends event tracking of the current playback and sends what it left in the buffer. */
     private fun stopCmcdStateTracking() {

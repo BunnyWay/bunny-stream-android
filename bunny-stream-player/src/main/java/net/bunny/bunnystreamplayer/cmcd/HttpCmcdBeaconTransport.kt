@@ -13,13 +13,44 @@ import java.util.Base64
  *   configuration, never from a build flag.
  * @param basicAuthUser with [basicAuthPassword], HTTP basic auth for a staging collector. Both
  *   null for production.
+ * @param pullZoneId the library's pull zone (from the `/play` endpoint). The collector files beacons
+ *   under it, so it goes on the URL as `pullZoneId`.
+ * @param videoLibraryId the library, sent as `videoLibraryId` for extra context.
  */
 internal data class CmcdEventEndpoint(
     val endpoint: String = CmcdConfig.DEFAULT_EVENT_ENDPOINT,
     val basicAuthUser: String? = null,
     val basicAuthPassword: String? = null,
+    val pullZoneId: Long? = null,
+    val videoLibraryId: Long? = null,
 ) {
-    override fun toString(): String = "CmcdEventEndpoint(endpoint=$endpoint, basicAuth=${basicAuthUser != null})"
+    /**
+     * The URL beacons are posted to: [endpoint] plus `pullZoneId` and `videoLibraryId` when they
+     * are known. A parameter the configured endpoint already carries is kept as configured.
+     */
+    val url: String
+        get() {
+            val params = buildList {
+                if (pullZoneId != null && !hasParam(PULL_ZONE_PARAM)) add("$PULL_ZONE_PARAM=$pullZoneId")
+                if (videoLibraryId != null && !hasParam(LIBRARY_PARAM)) add("$LIBRARY_PARAM=$videoLibraryId")
+            }
+            if (params.isEmpty()) return endpoint
+            val separator = if ('?' in endpoint) "&" else "?"
+            return endpoint + separator + params.joinToString("&")
+        }
+
+    private fun hasParam(name: String): Boolean =
+        endpoint.substringAfter('?', "").substringBefore('#').split('&')
+            .any { it.substringBefore('=').equals(name, ignoreCase = true) }
+
+    override fun toString(): String =
+        "CmcdEventEndpoint(endpoint=$endpoint, basicAuth=${basicAuthUser != null}, " +
+            "pullZoneId=$pullZoneId, videoLibraryId=$videoLibraryId)"
+
+    private companion object {
+        const val PULL_ZONE_PARAM = "pullZoneId"
+        const val LIBRARY_PARAM = "videoLibraryId"
+    }
 }
 
 /**
@@ -36,7 +67,7 @@ internal class HttpCmcdBeaconTransport(
 ) : CmcdBeaconTransport {
 
     override fun post(body: String): Boolean {
-        val connection = URL(config.endpoint).openConnection() as HttpURLConnection
+        val connection = URL(config.url).openConnection() as HttpURLConnection
         return try {
             connection.requestMethod = "POST"
             connection.doOutput = true

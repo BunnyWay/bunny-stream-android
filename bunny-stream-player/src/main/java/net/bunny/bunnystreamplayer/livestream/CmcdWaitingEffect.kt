@@ -37,8 +37,10 @@ internal fun CmcdWaitingEffect(
     waiting: Boolean,
     config: CmcdConfig?,
     userAgent: String?,
+    pullZoneId: Long? = null,
+    libraryId: Long? = null,
 ) {
-    val endpoint = config?.eventEndpointOrNull()
+    val endpoint = config?.eventEndpointOrNull(pullZoneId, libraryId)
     LaunchedEffect(streamId, waiting, endpoint, userAgent) {
         if (!waiting || endpoint == null) return@LaunchedEffect
         val sender = CmcdBeacons.sender(endpoint, userAgent)
@@ -51,6 +53,8 @@ internal fun CmcdWaitingEffect(
                 sink = cmcdEventSink(sender),
             )
         }
+        // The pull zone can arrive after waiting started; later records go to the endpoint with it.
+        reporter.sink = cmcdEventSink(sender)
         reporter.setWaiting(true, System.currentTimeMillis())
         while (isActive) {
             delay(CmcdEventReporter.INTERVAL_MS)

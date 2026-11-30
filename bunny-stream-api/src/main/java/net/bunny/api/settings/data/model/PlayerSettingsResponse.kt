@@ -69,6 +69,9 @@ data class PlayerSettingsResponse(
     @SerialName("maxSoftwareWidevineResolution")
     val maxSoftwareWidevineResolution: Int? = null,
 
+    @SerialName("pullZoneId")
+    val pullZoneId: Long? = null,
+
     ) {
     fun toModel() = PlayerSettings(
         thumbnailUrl = thumbnailUrl,
@@ -90,6 +93,7 @@ data class PlayerSettingsResponse(
         widevineMinClientSecurityLevel = widevineMinClientSecurityLevel,
         widevineSdOnlyForL3 = widevineSdOnlyForL3 ?: false,
         maxSoftwareWidevineResolution = maxSoftwareWidevineResolution,
+        pullZoneId = pullZoneId,
     )
 
     private fun parsePlaybackSpeeds(): List<Float> {

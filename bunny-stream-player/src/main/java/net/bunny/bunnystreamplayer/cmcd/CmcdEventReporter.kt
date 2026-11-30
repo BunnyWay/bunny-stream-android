@@ -39,7 +39,7 @@ internal data class CmcdEventContext(
  * Events:
  *  - `ps` on every (debounced) state change from [CmcdStateTracker], sent urgently;
  *  - `e` on a fatal error, right after its `ps`, sent urgently, with the player's error code as
- *    `ec` when there is one;
+ *    `ec` and the HTTP status of a failed request as `rc` when there are some;
  *  - `bc` on a video bitrate change;
  *  - `t` on every [onInterval] while a playback is active (not ended or failed);
  *  - `ce` with `cen="waiting"` when waiting for a live stream starts and on every [onInterval]
@@ -51,15 +51,21 @@ internal data class CmcdEventContext(
  * @param context read for every record: playhead and the player snapshot (`bl`, `br`, `mtp`).
  *   See [context].
  * @param sink receives each record and whether it should be sent right away (`ps`, `e`) rather
- *   than with the next batch.
+ *   than with the next batch. See [sink].
  */
 internal class CmcdEventReporter(
     val sessionId: String,
     private val contentId: String,
     private val streamType: CmcdStreamType,
     context: () -> CmcdEventContext,
-    private val sink: (record: String, urgent: Boolean) -> Unit,
+    sink: (record: String, urgent: Boolean) -> Unit,
 ) {
+    /**
+     * Receives each record. Settable so whoever continues the session (the player taking over from
+     * the live screen) sends through its own sender, with its own endpoint.
+     */
+    var sink: (record: String, urgent: Boolean) -> Unit = sink
+
     /**
      * Read for every record. Settable so the player can point a reporter it takes over from the
      * live screen at its own playhead and snapshot.
@@ -76,12 +82,18 @@ internal class CmcdEventReporter(
 
     private var sequence = 0L
 
-    /** @param errorCode for [CmcdPlayState.FATAL], the player's error code, sent as `ec`. */
-    fun onStateChange(state: CmcdPlayState, atMs: Long, errorCode: String? = null) {
+    /**
+     * @param errorCode for [CmcdPlayState.FATAL], the player's error code, sent as `ec`.
+     * @param responseCode for [CmcdPlayState.FATAL], the HTTP status of the request that failed,
+     *   sent as `rc`.
+     */
+    fun onStateChange(state: CmcdPlayState, atMs: Long, errorCode: String? = null, responseCode: Int? = null) {
         this.state = state
         waiting = false
         emit(CmcdEventType.PLAY_STATE, atMs, urgent = true)
-        if (state == CmcdPlayState.FATAL) emit(CmcdEventType.ERROR, atMs, urgent = true, errorCode = errorCode)
+        if (state == CmcdPlayState.FATAL) {
+            emit(CmcdEventType.ERROR, atMs, urgent = true, errorCode = errorCode, responseCode = responseCode)
+        }
     }
 
     fun onBitrateChange(toKbps: Long, atMs: Long) {
@@ -119,10 +131,12 @@ internal class CmcdEventReporter(
         customName: String? = null,
         waitingRecord: Boolean = false,
         errorCode: String? = null,
+        responseCode: Int? = null,
     ) {
         val reportedState = if (waitingRecord) null else state ?: return
         sequence += 1
-        sink(CmcdEncoder.encode(record(type, atMs, reportedState, bitrateKbps, customName, errorCode)), urgent)
+        val record = record(type, atMs, reportedState, bitrateKbps, customName, errorCode, responseCode)
+        sink(CmcdEncoder.encode(record), urgent)
     }
 
     internal fun record(
@@ -132,6 +146,7 @@ internal class CmcdEventReporter(
         bitrateKbps: Long?,
         customName: String?,
         errorCode: String? = null,
+        responseCode: Int? = null,
     ): Map<String, CmcdValue> {
         val ctx = context()
         return buildMap {
@@ -142,6 +157,7 @@ internal class CmcdEventReporter(
             errorCode?.takeIf { it.isNotBlank() }?.let {
                 put("ec", CmcdValue.InnerList(listOf(CmcdValue.Str(it))))
             }
+            responseCode?.takeIf { it > 0 }?.let { put("rc", CmcdValue.Integer(it.toLong())) }
             put("sid", CmcdValue.Str(sessionId))
             put("sn", CmcdValue.Integer(sequence))
             put("st", CmcdValue.Token(streamType.code))

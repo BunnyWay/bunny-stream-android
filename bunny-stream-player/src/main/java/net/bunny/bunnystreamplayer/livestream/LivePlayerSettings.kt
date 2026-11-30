@@ -76,6 +76,7 @@ internal fun livePlayerSettings(
         videoUrl = hlsUrl,
         seekPath = playData?.seekPath.orEmpty(),
         captionsPath = playData?.captionsPath.orEmpty(),
+        pullZoneId = playData?.pullZoneId,
     )
 }
 

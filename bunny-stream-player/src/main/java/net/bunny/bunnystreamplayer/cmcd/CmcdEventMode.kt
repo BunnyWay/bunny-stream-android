@@ -4,8 +4,14 @@ import net.bunny.api.CmcdConfig
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
-/** The beacon endpoint of [this] config, or null while event mode is off. */
-internal fun CmcdConfig.eventEndpointOrNull(): CmcdEventEndpoint? =
+/**
+ * The beacon endpoint of [this] config for content in [pullZoneId] and [videoLibraryId], or null
+ * while event mode is off.
+ */
+internal fun CmcdConfig.eventEndpointOrNull(
+    pullZoneId: Long? = null,
+    videoLibraryId: Long? = null,
+): CmcdEventEndpoint? =
     if (!eventMode) {
         null
     } else {
@@ -13,6 +19,8 @@ internal fun CmcdConfig.eventEndpointOrNull(): CmcdEventEndpoint? =
             endpoint = eventEndpoint,
             basicAuthUser = eventBasicAuth?.user,
             basicAuthPassword = eventBasicAuth?.password,
+            pullZoneId = pullZoneId,
+            videoLibraryId = videoLibraryId,
         )
     }
 
