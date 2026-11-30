@@ -88,8 +88,7 @@ data class BunnyStreamConfig(
      * `Dalvik/2.1.0 (Linux; U; Android 15; Pixel 8 Build/AP4A.250105.002) bunny-stream-android/4.2.1 (mobile) bunny-stream-react-native/1.0.0`.
      */
     val userAgent: String
-        get() = "${DeviceUserAgent.platform} ${BuildConfig.USER_AGENT} (${DeviceUserAgent.type})" +
-            (integrator?.let { " $it" } ?: "")
+        get() = defaultUserAgent(integrator)
 
     /**
      * Renders the config without the key.
@@ -101,8 +100,19 @@ data class BunnyStreamConfig(
         "BunnyStreamConfig(accessKey=${accessKey?.let { "${it.take(KEPT_KEY_CHARS)}…" }}, " +
             "libraryId=$libraryId, baseApi=$baseApi, integrator=$integrator, cmcd=$cmcd)"
 
-    private companion object {
+    companion object {
         /** How much of the key survives rendering — enough to tell two of them apart, no more. */
-        const val KEPT_KEY_CHARS = 4
+        private const val KEPT_KEY_CHARS = 4
+
+        /**
+         * The SDK's User-Agent without an instance: the same string [userAgent] builds, for
+         * requests made before or without [BunnyStreamApi.initialize], such as a player that plays
+         * a URL directly.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun defaultUserAgent(integrator: BunnyStreamIntegrator? = null): String =
+            "${DeviceUserAgent.platform} ${BuildConfig.USER_AGENT} (${DeviceUserAgent.type})" +
+                (integrator?.let { " $it" } ?: "")
     }
 }

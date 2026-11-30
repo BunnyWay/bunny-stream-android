@@ -23,6 +23,8 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 - `CmcdConfig(requestMode = false)` turns off the `?CMCD=` query on media requests, which stays
   on by default. `BunnyPlayer.playVideo` takes the instance's `cmcd` settings; when you call it
   yourself and leave it out, the default instance's settings apply.
+- `BunnyStreamConfig.defaultUserAgent()` returns the SDK's User-Agent (OS version, device model,
+  device type and SDK version) without an SDK instance.
 
 ### Changed
 
@@ -36,6 +38,9 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 ### Fixed
 
+- A player used without an SDK instance (no `BunnyStreamApi.initialize`) sent Media3's generic
+  `BunnyStreamPlayer/<app version>` User-Agent on media requests, without the device model or the
+  SDK version. It now sends the same User-Agent as an instance does.
 - On a playback-only instance (no API key), VOD failed with "Source error" on libraries that block
   requests without a referrer. The player settings request to `/videos/{id}/play` went out without
   the `Referer` header the other `/play` calls send, so the server answered 401 and the player had

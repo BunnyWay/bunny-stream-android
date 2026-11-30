@@ -24,7 +24,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -67,6 +66,7 @@ import net.bunny.bunnystreamplayer.ui.widget.BunnyPlayerView
 import net.bunny.player.R
 import net.bunny.api.BunnyCdn
 import net.bunny.api.BunnyStreamApi
+import net.bunny.api.BunnyStreamConfig
 import net.bunny.api.playback.DefaultPlaybackPositionManager
 import net.bunny.api.playback.PlaybackPosition
 import net.bunny.api.playback.PlaybackPositionManager
@@ -858,11 +858,12 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             .setUserAgent(
                 // The view passes the User-Agent of the instance it plays from, so media requests
                 // carry the same integrator identification as that instance's API/upload calls.
-                // Fall back to the process-default instance, then to a generic player agent.
+                // Fall back to the process-default instance, then to the SDK's own agent, so even
+                // a player used without an instance reports the OS, the device and the SDK version.
                 (
                     userAgent
                         ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
-                        ?: Util.getUserAgent(context, "BunnyStreamPlayer")
+                        ?: BunnyStreamConfig.defaultUserAgent()
                     ).also { cmcdUserAgent = it },
             )
             .setTransferListener(transferListener)
