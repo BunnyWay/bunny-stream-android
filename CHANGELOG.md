@@ -37,8 +37,9 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   what the Bunny CDN reads: the `v=2` key is gone. Three keys are new: `br`, the encoded bitrate
   of the video or audio segment requested, `mtp`, the measured throughput, and `d`, the duration
   of an audio or video segment, read from its HLS playlist. `bl` and `mtp` are rounded to 100 ms
-  and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941 dictionary.
-  Nothing to change in your app.
+  and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941 dictionary. `su`
+  (startup) now stays on through the init segments up to the first media segment, and comes back
+  while the player rebuffers or seeks. Nothing to change in your app.
 
 ### Fixed
 

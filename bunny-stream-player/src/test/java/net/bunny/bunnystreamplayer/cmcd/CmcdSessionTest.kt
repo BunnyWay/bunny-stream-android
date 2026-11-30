@@ -132,6 +132,28 @@ class CmcdSessionTest {
     }
 
     @Test
+    fun `init segments keep su for the first media segment`() {
+        val s = session { CmcdPlayerSnapshot(bufferLengthMs = 10) }
+        assertTrue(s.queryValueForSegment("master.m3u8").endsWith(",su"))
+        assertTrue("video init", s.queryValueForSegment("video-init.mp4").endsWith(",su"))
+        assertTrue("audio init", s.queryValueForSegment("audio-init.mp4").endsWith(",su"))
+        assertTrue("first segment", s.queryValueForSegment("video-1.m4s").endsWith(",su"))
+        assertFalse(s.queryValueForSegment("video-2.m4s").contains("su"))
+    }
+
+    @Test
+    fun `su comes back while the buffer is empty after startup`() {
+        var starved = false
+        val s = session { CmcdPlayerSnapshot(bufferLengthMs = 10, bufferStarved = starved) }
+        s.queryValueForSegment("seg0.ts")
+        assertFalse(s.queryValueForSegment("seg1.ts").contains("su"))
+        starved = true
+        assertTrue("rebuffering", s.queryValueForSegment("seg2.ts").endsWith(",su"))
+        starved = false
+        assertFalse(s.queryValueForSegment("seg3.ts").contains("su"))
+    }
+
+    @Test
     fun `object type is derived from the last path segment`() {
         val s = session()
         assertEquals(CmcdObjectType.MANIFEST, s.objectTypeForSegment("live.m3u8"))

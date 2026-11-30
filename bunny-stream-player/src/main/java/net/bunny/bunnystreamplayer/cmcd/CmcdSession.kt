@@ -70,7 +70,11 @@ internal class CmcdSession(
     private val snapshotProvider: () -> CmcdPlayerSnapshot = { CmcdPlayerSnapshot() },
     private val segmentDurationMs: (url: String) -> Long? = { null },
 ) {
-    /** `su` is emitted until the first media segment (non-manifest) request is seen. */
+    /**
+     * Startup: true until the first audio or video segment is requested. Manifests and init
+     * segments come before it and keep it. `su` is sent while it lasts and while the buffer is
+     * empty (rebuffering or seeking), which is when Bunny's spec asks for it.
+     */
     private val startup = AtomicBoolean(true)
 
     /**
@@ -86,14 +90,14 @@ internal class CmcdSession(
 
     /**
      * The `CMCD=` value for a request whose last path segment is [lastSegment]. Advances the startup
-     * state when the segment is a media segment, so `su` appears on the initial manifests and the
-     * first segment, then drops, matching iOS. [durationMs] is the segment's duration (`d`), used
+     * state when the segment is an audio or video segment, so `su` appears on the initial
+     * manifests, the init segments and the first segment, then drops. [durationMs] is the segment's duration (`d`), used
      * only when the request is an audio or video segment.
      */
     internal fun queryValueForSegment(lastSegment: String?, durationMs: Long? = null): String {
         val ot = objectTypeForSegment(lastSegment)
         val value = queryValue(ot, snapshotProvider(), durationMs)
-        if (ot != CmcdObjectType.MANIFEST) startup.set(false)
+        if (ot == CmcdObjectType.VIDEO || ot == CmcdObjectType.AUDIO) startup.set(false)
         return value
     }
 
@@ -121,7 +125,7 @@ internal class CmcdSession(
             put("sf", CmcdValue.Token(streamingFormat))
             put("sid", CmcdValue.Str(sessionId))
             put("st", CmcdValue.Token(streamType.code))
-            put("su", CmcdValue.Flag(startup.get()))
+            put("su", CmcdValue.Flag(startup.get() || snapshot.bufferStarved))
             REQUEST_MODE_VERSION?.let { put("v", CmcdValue.Integer(it)) }
         }
 
