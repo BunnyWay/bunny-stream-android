@@ -23,6 +23,11 @@ class CmcdConfigTest {
     }
 
     @Test
+    fun `the endpoint scheme is case-insensitive`() {
+        CmcdConfig(eventEndpoint = "HTTPS://staging.example.com/cmcd")
+    }
+
+    @Test
     fun `the basic auth password never shows, not even through the instance config`() {
         val config = BunnyStreamConfig(
             libraryId = 1,

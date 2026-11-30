@@ -27,7 +27,12 @@ public data class CmcdConfig(
     val eventBasicAuth: CmcdBasicAuth? = null,
 ) {
     init {
-        require(eventEndpoint.startsWith("https://") || eventEndpoint.startsWith("http://")) {
+        // The scheme is case-insensitive (RFC 3986): "HTTPS://" from an auto-capitalising keyboard
+        // is still a valid endpoint.
+        require(
+            eventEndpoint.startsWith("https://", ignoreCase = true) ||
+                eventEndpoint.startsWith("http://", ignoreCase = true),
+        ) {
             "eventEndpoint must be an http(s) URL, was $eventEndpoint"
         }
     }
