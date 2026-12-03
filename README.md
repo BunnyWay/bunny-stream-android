@@ -191,6 +191,8 @@ BunnyStreamApi.initialize(
 
 `CmcdConfig(requestMode = false)` turns the query parameter off. `eventEndpoint` and
 `eventBasicAuth` point event mode at another collector, such as a staging one Bunny gives you.
+Beacons carry the library's pull zone from the `/play` endpoint, which the collector requires; a
+playback without one sends no beacons.
 
 ## Security notes
 

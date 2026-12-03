@@ -25,15 +25,30 @@ class CmcdEventModeTest {
 
     @Test
     fun `event mode off has no endpoint, on maps endpoint and auth`() {
-        assertNull(CmcdConfig().eventEndpointOrNull())
-        assertEquals(CmcdEventEndpoint(), CmcdConfig(eventMode = true).eventEndpointOrNull())
+        assertNull(CmcdConfig().eventEndpointOrNull(PULL_ZONE))
         assertEquals(
-            CmcdEventEndpoint("https://staging.example.com/cmcd", "user", "pw"),
+            CmcdEventEndpoint(pullZoneId = PULL_ZONE),
+            CmcdConfig(eventMode = true).eventEndpointOrNull(PULL_ZONE),
+        )
+        assertEquals(
+            CmcdEventEndpoint("https://staging.example.com/cmcd", "user", "pw", pullZoneId = PULL_ZONE),
             CmcdConfig(
                 eventMode = true,
                 eventEndpoint = "https://staging.example.com/cmcd",
                 eventBasicAuth = CmcdBasicAuth("user", "pw"),
-            ).eventEndpointOrNull(),
+            ).eventEndpointOrNull(PULL_ZONE),
+        )
+    }
+
+    @Test
+    fun `no endpoint until the pull zone is known, unless the configured url carries one`() {
+        // The collector answers 400 to a batch without pullZoneId, so nothing is sent without it.
+        assertNull(CmcdConfig(eventMode = true).eventEndpointOrNull())
+        assertNull(CmcdConfig(eventMode = true).eventEndpointOrNull(videoLibraryId = 694_192))
+        assertEquals(
+            "https://staging.example.com/cmcd?PullZoneId=1&videoLibraryId=694192",
+            CmcdConfig(eventMode = true, eventEndpoint = "https://staging.example.com/cmcd?PullZoneId=1")
+                .eventEndpointOrNull(videoLibraryId = 694_192)?.url,
         )
     }
 
@@ -101,13 +116,20 @@ class CmcdEventModeTest {
         assertFalse(LiveStreamPlayerState.VodPlay("https://x/vod.m3u8").isWaitingForLive())
     }
 
+    private companion object {
+        const val PULL_ZONE = 6_084_509L
+    }
+
     @Test
     fun `the beacon url carries the pull zone and library, without overriding a configured one`() {
         assertEquals(
             "https://player.mediadelivery.net/cmcd?pullZoneId=6084509&videoLibraryId=694192",
             CmcdConfig(eventMode = true).eventEndpointOrNull(6_084_509, 694_192)?.url,
         )
-        assertEquals("https://player.mediadelivery.net/cmcd", CmcdConfig(eventMode = true).eventEndpointOrNull()?.url)
+        assertEquals(
+            "https://player.mediadelivery.net/cmcd?pullZoneId=6084509",
+            CmcdConfig(eventMode = true).eventEndpointOrNull(6_084_509)?.url,
+        )
         assertEquals(
             "https://staging.example.com/cmcd?pullZoneId=1&videoLibraryId=694192",
             CmcdConfig(eventMode = true, eventEndpoint = "https://staging.example.com/cmcd?pullZoneId=1")

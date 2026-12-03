@@ -646,7 +646,11 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     private fun startCmcdStateTracking(player: ExoPlayer) {
         stopCmcdStateTracking()
         val session = cmcdSession ?: return
-        val endpoint = cmcdConfig.eventEndpointOrNull(playerSettings?.pullZoneId, currentLibraryId) ?: return
+        val endpoint = cmcdConfig.eventEndpointOrNull(playerSettings?.pullZoneId, currentLibraryId)
+        if (endpoint == null) {
+            if (cmcdConfig.eventMode) Log.w(TAG, "CMCD event mode skipped: no pull zone for this playback")
+            return
+        }
         val sender = CmcdBeacons.sender(endpoint, cmcdUserAgent)
         cmcdSender = sender
         val context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) }

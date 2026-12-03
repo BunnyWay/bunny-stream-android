@@ -19,7 +19,9 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   its media requests share one session id, and a live stream keeps the session from waiting
   through playback, including the retries while the stream comes up and any retry within a minute
   of a failure. Beacons are batched, retried when they fail and capped at 500 waiting records.
-  Beacons name the library's pull zone, read from the `/play` endpoint. Off by default;
+  Beacons name the library's pull zone, read from the `/play` endpoint, which the collector
+  requires: a playback whose play data has no pull zone sends no beacons, and a live stream starts
+  reporting "waiting" once its play data has arrived. Off by default;
   `eventEndpoint` and `eventBasicAuth` point it at another collector, such as a staging one.
 - `CmcdConfig(requestMode = false)` turns off the `?CMCD=` query on media requests, which stays
   on by default. `BunnyPlayer.playVideo` takes the instance's `cmcd` settings; when you call it

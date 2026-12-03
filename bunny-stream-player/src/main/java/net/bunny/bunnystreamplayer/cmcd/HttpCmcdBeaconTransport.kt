@@ -39,6 +39,10 @@ internal data class CmcdEventEndpoint(
             return endpoint + separator + params.joinToString("&")
         }
 
+    /** Whether the beacon URL names a pull zone, which the collector requires. */
+    val hasPullZone: Boolean
+        get() = pullZoneId != null || hasParam(PULL_ZONE_PARAM)
+
     private fun hasParam(name: String): Boolean =
         endpoint.substringAfter('?', "").substringBefore('#').split('&')
             .any { it.substringBefore('=').equals(name, ignoreCase = true) }
