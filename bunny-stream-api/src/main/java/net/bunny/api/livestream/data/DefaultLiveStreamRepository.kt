@@ -7,14 +7,25 @@ import net.bunny.api.api.ManageLiveStreamsApi
 import net.bunny.api.error.BunnyError
 import net.bunny.api.error.BunnyResult
 import net.bunny.api.error.bunnyCatching
+import net.bunny.api.error.map
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonPrimitive
+import net.bunny.api.http.patchJson
 import net.bunny.api.http.postExpectingSuccess
 import net.bunny.api.livestream.domain.LiveStreamRepository
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamIngestStatus
 import net.bunny.api.livestream.domain.model.LiveStreamList
+import net.bunny.api.livestream.domain.model.LiveStreamPatch
 import net.bunny.api.livestream.domain.model.LiveStreamPlayData
 import net.bunny.api.livestream.domain.model.LiveStreamThumbnail
+import net.bunny.api.livestream.domain.model.LiveStreamType
 import net.bunny.api.livestream.domain.model.RtmpOutput
 import net.bunny.api.model.LiveStreamStatus
 import net.bunny.api.settings.PlaybackSpeedManager
@@ -25,6 +36,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.openapitools.client.infrastructure.ClientError
 import org.openapitools.client.infrastructure.ClientException
 import org.openapitools.client.infrastructure.ResponseType
+import org.openapitools.client.infrastructure.Serializer
 import org.openapitools.client.infrastructure.ServerError
 import org.openapitools.client.infrastructure.ServerException
 import org.openapitools.client.models.LiveStreamModel
@@ -35,7 +47,6 @@ import org.openapitools.client.models.RtmpOutput as GeneratedRtmpOutput
 // Generated request wrappers — aliased to avoid clashing with the domain
 // [LiveStreamCreateRequest] above.
 import org.openapitools.client.models.CreateLiveStreamModel as GeneratedLiveStreamCreateRequest
-import org.openapitools.client.models.UpdateLiveStreamModel as GeneratedLiveStreamUpdateRequest
 
 /**
  * Default [LiveStreamRepository] backed by the generated [ManageLiveStreamsApi].
@@ -165,19 +176,33 @@ internal class DefaultLiveStreamRepository(
     override suspend fun updateLiveStream(
         libraryId: Long,
         streamId: String,
-        request: LiveStreamCreateRequest,
-    ): BunnyResult<Unit> = withContext(coroutineDispatcher) {
+        patch: LiveStreamPatch,
+    ): BunnyResult<LiveStream> = withContext(coroutineDispatcher) {
         bunnyCatching {
-            // PUT — the official preview API echoes the updated LiveStreamModel back; callers
-            // that need it can re-fetch, so the result is intentionally discarded here.
-            liveStreamsApi.liveStreamUpdate(
-                libraryId = libraryId,
-                streamId = streamId,
-                updateLiveStreamModel = request.toUpdateDto(),
+            // A direct call, not the generated client: its Gson drops nulls, so it cannot send
+            // the null that removes a field, and it has no PATCH operation for live streams.
+            val body = liveStreamsApi.patchJson(
+                url = "${liveStreamsApi.baseUrl}/library/$libraryId/live/$streamId",
+                json = patch.toJson(),
+                failureMessage = "Failed to update live stream",
             )
-            Unit
+            Serializer.gson.fromJson(body, LiveStreamModel::class.java)?.toDomain()
+                ?: throw JsonParseException("Empty live stream update response")
         }
     }
+
+    @Deprecated(
+        "Use updateLiveStream(libraryId, streamId, LiveStreamPatch), which can also remove values " +
+            "and returns the updated stream.",
+    )
+    override suspend fun updateLiveStream(
+        libraryId: Long,
+        streamId: String,
+        request: LiveStreamCreateRequest,
+    ): BunnyResult<Unit> =
+        // PUT is deprecated in the Stream API. The same non-null fields sent as a merge patch
+        // change exactly what the PUT did.
+        updateLiveStream(libraryId, streamId, LiveStreamPatch.from(request)).map { }
 
     override suspend fun startLiveStream(
         libraryId: Long,
@@ -327,24 +352,35 @@ internal class DefaultLiveStreamRepository(
             recordVod = recordVod,
             enableCountdown = enableCountdown,
             preStreamTrailerVideoId = preStreamTrailerVideoId,
-            rtmpOutputs = rtmpOutputs?.map { it.toGeneratedDto() },
+            // `outputs` replaced the deprecated `rtmpOutputs` on create.
+            outputs = rtmpOutputs?.map { it.toGeneratedDto() },
+            streamType = streamType?.value,
+            autoStartOnIngestDetected = autoStartOnIngestDetected,
         )
 
-    private fun LiveStreamCreateRequest.toUpdateDto(): GeneratedLiveStreamUpdateRequest =
-        GeneratedLiveStreamUpdateRequest(
-            title = title,
-            description = description,
-            collectionId = collectionId,
-            `public` = isPublic,
-            scheduledStartTime = scheduledStartTime,
-            scheduledEndTime = scheduledEndTime,
-            dvrEnabled = dvrEnabled,
-            dvrWindowSeconds = dvrWindowSeconds,
-            recordVod = recordVod,
-            enableCountdown = enableCountdown,
-            preStreamTrailerVideoId = preStreamTrailerVideoId,
-            rtmpOutputs = rtmpOutputs?.map { it.toGeneratedDto() },
-        )
+    /**
+     * The merge-patch body: every set field, with `null` written out so the server removes it.
+     * Nulls inside an output are left out, as the generated client does for the create call.
+     */
+    private fun LiveStreamPatch.toJson(): String {
+        val json = JsonObject()
+        fields.forEach { (name, value) -> json.add(name, value.toJsonElement()) }
+        return patchGson.toJson(json)
+    }
+
+    private fun Any?.toJsonElement(): JsonElement = when (this) {
+        null -> JsonNull.INSTANCE
+        is String -> JsonPrimitive(this)
+        is Boolean -> JsonPrimitive(this)
+        is Number -> JsonPrimitive(this)
+        is LiveStreamType -> JsonPrimitive(value)
+        is RtmpOutput -> JsonObject().apply {
+            endpoint?.let { addProperty("endpoint", it) }
+            streamKey?.let { addProperty("streamKey", it) }
+        }
+        is List<*> -> JsonArray().apply { this@toJsonElement.forEach { add(it.toJsonElement()) } }
+        else -> error("Unsupported live stream patch value: ${this::class.simpleName}")
+    }
 
     /**
      * Domain [RtmpOutput] -> generated DTO. The generated `endpoint` is a [java.net.URI]
@@ -416,10 +452,13 @@ internal class DefaultLiveStreamRepository(
         thumbnailFileName = thumbnailFileName,
         thumbnailUpdatedAt = thumbnailUpdatedAt,
         enableCountdown = enableCountdown,
-        rtmpOutputs = rtmpOutputs.orEmpty().map { it.toDomain() },
+        // `outputs` replaced `rtmpOutputs`; older responses only carry the latter.
+        rtmpOutputs = (outputs ?: rtmpOutputs).orEmpty().map { it.toDomain() },
         preStreamTrailerVideoId = preStreamTrailerVideoId,
         primaryIngestUrl = ingestEndpoints?.rtmp?.primaryIngestUrl,
         backupIngestUrl = ingestEndpoints?.rtmp?.backupIngestUrl,
+        streamType = LiveStreamType.fromValue(streamType),
+        autoStartOnIngestDetected = autoStartOnIngestDetected,
     ).also { captureCdnBase(it.playbackUrlHls) }
 
 
@@ -472,5 +511,8 @@ internal class DefaultLiveStreamRepository(
 
     companion object {
         private const val HTTP_NOT_FOUND = 404
+
+        /** Writes the nulls of a patch; the generated client's Gson drops them. */
+        private val patchGson = GsonBuilder().serializeNulls().create()
     }
 }

@@ -10,7 +10,28 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 ## [Unreleased]
 
+### Added
+
+- 24/7 live streams: `LiveStreamType.CHANNEL`, next to the default `LiveStreamType.EVENT`. Set it
+  with `LiveStreamCreateRequest.streamType` and read it from `LiveStream.streamType`. A channel has
+  no publishing time limit and no 12-hour limit on its schedule, but it can't record a VOD. A type
+  the SDK doesn't know yet reads as `EVENT`.
+- `LiveStreamCreateRequest.autoStartOnIngestDetected` and `LiveStream.autoStartOnIngestDetected`:
+  the stream goes live as soon as the encoder sends video, without a `startLiveStream` call.
+- `liveStreamRepository.updateLiveStream(libraryId, streamId, LiveStreamPatch)` changes only the
+  fields you set and returns the updated stream. Setting a field to `null` removes it, so you can
+  now clear a scheduled start or end time (also while the stream is live), a description, a
+  trailer or the outputs. When the server refuses a change, the error message is the server's
+  reason (for example the 12-hour limit for an event) instead of "Error: 400".
+
 ### Changed
+
+- `updateLiveStream(libraryId, streamId, LiveStreamCreateRequest)` is deprecated in favour of the
+  `LiveStreamPatch` version. It keeps working: it now sends the same non-null fields through the
+  API's `PATCH` call, because the `PUT` it used is deprecated in the Stream API.
+- Live stream outputs are sent and read as `outputs`, which replaced the deprecated `rtmpOutputs`
+  in the Stream API. `LiveStream.rtmpOutputs` and `LiveStreamCreateRequest.rtmpOutputs` keep their
+  names. Nothing to change in your app.
 
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.

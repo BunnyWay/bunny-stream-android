@@ -97,6 +97,7 @@ import net.bunny.android.demo.ui.AppState
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
+import net.bunny.api.livestream.domain.model.LiveStreamType
 import net.bunny.api.livestream.domain.model.RtmpOutput
 import net.bunny.api.model.LiveStreamStatus
 import java.time.Instant
@@ -451,6 +452,15 @@ private fun LiveStreamEditorScreen(
     val collectionId by rememberSaveable(initial) { mutableStateOf(initial?.collectionId.orEmpty()) }
     var isPublic by rememberSaveable(initial) { mutableStateOf(initial?.isPublic ?: true) }
     var recordVod by rememberSaveable(initial) { mutableStateOf(initial?.recordVod ?: false) }
+    var channel by rememberSaveable(initial) { mutableStateOf(initial?.streamType == LiveStreamType.CHANNEL) }
+    var autoStart by rememberSaveable(initial) { mutableStateOf(initial?.autoStartOnIngestDetected ?: false) }
+    // What the API lets change: the type only before the stream has ever started; the start and
+    // auto-start not while it runs. The end time always (it can be moved or cleared while live).
+    val running = initial?.status == LiveStreamStatus.RUNNING
+    val typeLocked = initial != null && (
+        initial.startedAt != null ||
+            initial.status !in setOf(LiveStreamStatus.CREATED, LiveStreamStatus.SCHEDULED, LiveStreamStatus.PREVIEW)
+        )
     var enableCountdown by rememberSaveable(initial) { mutableStateOf(initial?.enableCountdown ?: false) }
     var scheduleEnabled by rememberSaveable(initial) {
         mutableStateOf(!initial?.scheduledStartTime.isNullOrBlank())
@@ -606,26 +616,50 @@ private fun LiveStreamEditorScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 SwitchRow(stringResource(R.string.live_label_public), isPublic) { isPublic = it }
                 SwitchRow(
+                    label = stringResource(R.string.live_label_channel),
+                    subtitle = stringResource(
+                        if (typeLocked) R.string.live_subtitle_channel_locked else R.string.live_subtitle_channel,
+                    ),
+                    checked = channel,
+                    enabled = !typeLocked,
+                ) {
+                    channel = it
+                    // A 24/7 channel never records a VOD; the API refuses the combination.
+                    if (it) recordVod = false
+                }
+                SwitchRow(
                     label = stringResource(R.string.live_label_video_on_demand),
-                    subtitle = stringResource(R.string.live_subtitle_video_on_demand),
-                    checked = recordVod,
+                    subtitle = stringResource(
+                        if (channel) R.string.live_subtitle_video_on_demand_channel else R.string.live_subtitle_video_on_demand,
+                    ),
+                    checked = recordVod && !channel,
+                    enabled = !channel,
                 ) { recordVod = it }
+                SwitchRow(
+                    label = stringResource(R.string.live_label_auto_start),
+                    subtitle = stringResource(R.string.live_subtitle_auto_start),
+                    checked = autoStart,
+                    enabled = !running,
+                ) { autoStart = it }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             SectionCard(title = stringResource(R.string.live_section_schedule)) {
-                SwitchRow(
-                    label = stringResource(R.string.live_label_schedule_start),
-                    subtitle = stringResource(R.string.live_subtitle_schedule_start),
-                    checked = scheduleEnabled,
-                ) { scheduleEnabled = it }
-                if (scheduleEnabled) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TimeZonePickerField(
-                        zone = scheduleZone,
-                        onZoneChange = { scheduleZoneId = it.id },
-                    )
+                TimeZonePickerField(
+                    zone = scheduleZone,
+                    onZoneChange = { scheduleZoneId = it.id },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                // The start can't change while the stream runs, so the switch is hidden then.
+                if (!running) {
+                    SwitchRow(
+                        label = stringResource(R.string.live_label_schedule_start),
+                        subtitle = stringResource(R.string.live_subtitle_schedule_start),
+                        checked = scheduleEnabled,
+                    ) { scheduleEnabled = it }
+                }
+                if (scheduleEnabled && !running) {
                     Spacer(modifier = Modifier.height(8.dp))
                     DateTimePickerField(
                         label = stringResource(R.string.live_label_scheduled_start),
@@ -634,20 +668,30 @@ private fun LiveStreamEditorScreen(
                         zone = scheduleZone,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    DateTimePickerField(
-                        label = stringResource(R.string.live_label_scheduled_end),
-                        isoValue = scheduledEnd,
-                        onIsoChange = { scheduledEnd = it },
-                        zone = scheduleZone,
-                        clearable = true,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     SwitchRow(
                         label = stringResource(R.string.live_label_enable_countdown),
                         subtitle = stringResource(R.string.live_subtitle_enable_countdown),
                         checked = enableCountdown,
                     ) { enableCountdown = it }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                // Independent of the start: the stream stops by itself at this time, and the end
+                // can be moved or cleared while it is live.
+                DateTimePickerField(
+                    label = stringResource(R.string.live_label_scheduled_end),
+                    isoValue = scheduledEnd,
+                    onIsoChange = { scheduledEnd = it },
+                    zone = scheduleZone,
+                    clearable = true,
+                )
+                Text(
+                    text = stringResource(
+                        if (channel) R.string.live_hint_scheduled_end_channel else R.string.live_hint_scheduled_end_event,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -871,11 +915,12 @@ private fun LiveStreamEditorScreen(
                             isPublic = isPublic,
                             scheduledStartTime = scheduledStart.trim()
                                 .takeIf { scheduleEnabled && it.isNotEmpty() },
-                            scheduledEndTime = scheduledEnd.trim()
-                                .takeIf { scheduleEnabled && it.isNotEmpty() },
+                            scheduledEndTime = scheduledEnd.trim().takeIf { it.isNotEmpty() },
                             dvrEnabled = dvrEnabled,
                             dvrWindowSeconds = if (dvrEnabled) dvrWindowSeconds else null,
-                            recordVod = recordVod,
+                            recordVod = recordVod && !channel,
+                            streamType = if (channel) LiveStreamType.CHANNEL else LiveStreamType.EVENT,
+                            autoStartOnIngestDetected = autoStart,
                             enableCountdown = if (scheduleEnabled) enableCountdown else null,
                             preStreamTrailerVideoId = trailerVideoId?.takeIf { trailerEnabled },
                             rtmpOutputs = rtmpOutputs
@@ -942,12 +987,13 @@ private fun SwitchRow(
     label: String,
     checked: Boolean,
     subtitle: String? = null,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -961,7 +1007,7 @@ private fun SwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 

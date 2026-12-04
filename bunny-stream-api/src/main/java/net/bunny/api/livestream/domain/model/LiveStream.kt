@@ -44,6 +44,14 @@ data class LiveStream(
     val primaryIngestUrl: String?,
     /** Backup RTMP ingest URL, used for failover when the primary is unavailable. */
     val backupIngestUrl: String?,
+    /** Whether this is a one-off [LiveStreamType.EVENT] or a 24/7 [LiveStreamType.CHANNEL]. */
+    val streamType: LiveStreamType = LiveStreamType.EVENT,
+    /**
+     * Whether the stream goes `RUNNING` as soon as the encoder sends media (unless a scheduled
+     * start is still ahead), instead of waiting for [net.bunny.api.livestream.domain.LiveStreamRepository.startLiveStream].
+     * Null when the response did not carry it.
+     */
+    val autoStartOnIngestDetected: Boolean? = null,
 )
 
 /**
