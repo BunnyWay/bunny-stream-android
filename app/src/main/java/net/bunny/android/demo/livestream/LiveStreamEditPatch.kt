@@ -3,6 +3,7 @@ package net.bunny.android.demo.livestream
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamPatch
+import net.bunny.api.livestream.domain.model.RtmpOutput
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -35,9 +36,19 @@ internal fun editPatch(stored: LiveStream, form: LiveStreamCreateRequest): LiveS
     if (form.preStreamTrailerVideoId != stored.preStreamTrailerVideoId.nullIfBlank()) {
         preStreamTrailerVideoId(form.preStreamTrailerVideoId)
     }
-    val outputs = form.rtmpOutputs.orEmpty()
-    if (outputs != stored.rtmpOutputs) outputs(outputs.ifEmpty { null })
+    val outputs = form.rtmpOutputs.orEmpty().map { it.asFormShowsIt() }
+    if (outputs != stored.rtmpOutputs.realOutputs()) outputs(outputs.ifEmpty { null })
 }
+
+/**
+ * The outputs the editor shows for [this]: older streams come back with four empty slots
+ * (`{"endpoint": null, "streamKey": null}`), which the form drops, so they must not count as a
+ * change either.
+ */
+private fun List<RtmpOutput>.realOutputs(): List<RtmpOutput> =
+    filter { !it.endpoint.isNullOrBlank() }.map { it.asFormShowsIt() }
+
+private fun RtmpOutput.asFormShowsIt() = RtmpOutput(endpoint?.trim(), streamKey?.trim().nullIfBlank())
 
 private fun String?.nullIfBlank(): String? = this?.takeIf { it.isNotBlank() }
 

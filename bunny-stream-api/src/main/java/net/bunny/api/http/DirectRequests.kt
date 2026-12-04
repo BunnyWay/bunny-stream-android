@@ -43,7 +43,7 @@ internal fun ApiClient.postExpectingSuccess(
     client.newCall(builder.build()).execute().use { response ->
         if (!response.isSuccessful) {
             throw ClientException(
-                message = response.body?.string()?.takeIf { it.isNotBlank() } ?: failureMessage,
+                message = serverErrorMessage(response.body?.string().orEmpty()) ?: failureMessage,
                 statusCode = response.code,
             )
         }

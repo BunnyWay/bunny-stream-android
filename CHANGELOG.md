@@ -29,6 +29,10 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 - `updateLiveStream(libraryId, streamId, LiveStreamCreateRequest)` is deprecated in favour of the
   `LiveStreamPatch` version. It keeps working: it now sends the same non-null fields through the
   API's `PATCH` call, because the `PUT` it used is deprecated in the Stream API.
+- `BunnyError.message` for an HTTP error now carries the server's reason when the response has one,
+  for example "The maximum of 3 concurrent live streams was reached. Stop or delete an existing live
+  stream before creating a new one." instead of "Client error : 429 Too Many Requests". Responses
+  without a reason, and 401, 403 and 404, keep the old wording.
 - Live stream outputs are sent and read as `outputs`, which replaced the deprecated `rtmpOutputs`
   in the Stream API. `LiveStream.rtmpOutputs` and `LiveStreamCreateRequest.rtmpOutputs` keep their
   names. Nothing to change in your app.

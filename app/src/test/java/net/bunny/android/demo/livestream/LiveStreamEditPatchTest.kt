@@ -19,6 +19,17 @@ class LiveStreamEditPatchTest {
     }
 
     @Test
+    fun `the empty output slots older streams come back with are not a change`() {
+        val stored = STORED.copy(rtmpOutputs = List(4) { RtmpOutput(null, null) })
+
+        assertEquals(LiveStreamPatch {}, editPatch(stored, formOf(stored).copy(rtmpOutputs = null)))
+        assertEquals(
+            LiveStreamPatch { outputs(listOf(RtmpOutput("rtmp://out.example/live", null))) },
+            editPatch(stored, formOf(stored).copy(rtmpOutputs = listOf(RtmpOutput("rtmp://out.example/live", null)))),
+        )
+    }
+
+    @Test
     fun `a running stream's end time can be moved or cleared alone`() {
         val running = STORED.copy(status = LiveStreamStatus.RUNNING, scheduledEndTime = "2026-12-05T20:00:00")
 
