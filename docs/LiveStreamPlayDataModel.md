@@ -31,6 +31,7 @@
 | **playbackSpeeds** | **kotlin.String** |  |  [optional] |
 | **widevineMinClientSecurityLevel** | **kotlin.Int** |  |  [optional] |
 | **zoneTier** | **kotlin.Int** |  |  [optional] |
+| **pullZoneId** | **kotlin.Long** | Id of the library&#39;s pull zone. Bunny&#39;s CMCD collector files event-mode beacons under it. |  [optional] |
 | **rememberPlayerPosition** | **kotlin.Boolean** |  |  [optional] |
 | **enableCompactControls** | **kotlin.Boolean** |  |  [optional] |
 

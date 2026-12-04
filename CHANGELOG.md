@@ -10,13 +10,46 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 ## [Unreleased]
 
+### Added
+
+- CMCD v2 event mode: with `BunnyStreamConfig(cmcd = CmcdConfig(eventMode = true))` the players
+  send Common Media Client Data beacons to Bunny's collector: play state changes, a heartbeat
+  every 30 s, bitrate changes and fatal errors with the player's error code and HTTP status, and,
+  while a live stream has not started yet, a "waiting" event every 30 s. A playback's beacons and
+  its media requests share one session id, and a live stream keeps the session from waiting
+  through playback, including the retries while the stream comes up and any retry within a minute
+  of a failure. Beacons are batched, retried when they fail and capped at 500 waiting records.
+  Beacons name the library's pull zone, read from the `/play` endpoint, which the collector
+  requires: a playback whose play data has no pull zone sends no beacons, and a live stream starts
+  reporting "waiting" once its play data has arrived. Off by default;
+  `eventEndpoint` and `eventBasicAuth` point it at another collector, such as a staging one.
+- `CmcdConfig(requestMode = false)` turns off the `?CMCD=` query on media requests, which stays
+  on by default. `BunnyPlayer.playVideo` takes the instance's `cmcd` settings; when you call it
+  yourself and leave it out, the default instance's settings apply.
+- `pullZoneId` on `VideoPlayData`, `LiveStreamPlayData` and `PlayerSettings`: the library's pull
+  zone, as the `/play` endpoints return it.
+- `BunnyStreamConfig.defaultUserAgent()` returns the SDK's User-Agent (OS version, device model,
+  device type and SDK version) without an SDK instance.
+
 ### Changed
 
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.
+- CMCD on media requests (the `?CMCD=` query on manifests and segments) is now CMCD v1, matching
+  what the Bunny CDN reads: the `v=2` key is gone. Three keys are new: `br`, the encoded bitrate
+  of the video or audio segment requested, `mtp`, the measured throughput, and `d`, the duration
+  of an audio or video segment, read from its HLS playlist. `bl` and `mtp` are rounded to 100 ms
+  and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941 dictionary. `su`
+  (startup) now stays on through the init segments up to the first media segment, and comes back
+  while the player rebuffers or seeks. Nothing to change in your app.
 
 ### Fixed
 
+- The recording of an ended live stream reported its CMCD content id as `vod-<streamId>`. It now
+  sends the stream's own id, under which Bunny serves the recording.
+- A player used without an SDK instance (no `BunnyStreamApi.initialize`) sent Media3's generic
+  `BunnyStreamPlayer/<app version>` User-Agent on media requests, without the device model or the
+  SDK version. It now sends the same User-Agent as an instance does.
 - On a playback-only instance (no API key), VOD failed with "Source error" on libraries that block
   requests without a referrer. The player settings request to `/videos/{id}/play` went out without
   the `Referer` header the other `/play` calls send, so the server answered 401 and the player had

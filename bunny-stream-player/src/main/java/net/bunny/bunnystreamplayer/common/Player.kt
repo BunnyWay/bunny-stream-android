@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.annotation.FloatRange
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
+import net.bunny.api.CmcdConfig
 import net.bunny.api.playback.PlaybackPosition
 import net.bunny.api.playback.PlaybackPositionManager
 import net.bunny.api.playback.ResumeConfig
@@ -125,6 +126,10 @@ interface BunnyPlayer {
      * [token] and [expires] are the URL-authentication pair; they also ride on the Widevine
      * license URL sent to cast receivers, which fetch the license themselves without the Referer
      * header the local player relies on.
+     *
+     * [cmcd] is the Common Media Client Data configuration (request mode, event mode). The view
+     * passes its instance's `BunnyStreamConfig.cmcd`; when null, the process-default instance's is
+     * used, or the defaults (request mode on, event mode off).
      */
     fun playVideo(
         playerView: PlayerView,
@@ -135,6 +140,7 @@ interface BunnyPlayer {
         userAgent: String? = null,
         token: String? = null,
         expires: Long? = null,
+        cmcd: CmcdConfig? = null,
     )
 
     /** Skips 10 seconds forward. */

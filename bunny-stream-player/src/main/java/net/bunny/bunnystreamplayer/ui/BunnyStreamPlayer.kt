@@ -658,6 +658,8 @@ class BunnyStreamPlayer @JvmOverloads constructor(
      * @param vastTagUrl the VAST or VMAP ad tag for this load. Defaults to the stream's tag from
      *                  [playData]. The live surface passes `null` when it reloads a URL whose ads
      *                  already played, so a refresh or a recovery does not show the pre-roll again.
+     * @param contentId the CMCD `cid`: the stream's own id. [streamId] can differ, e.g. the
+     *                  surface key the live screen uses for a stream's recording.
      */
     fun playLiveUrl(
         libraryId: Long,
@@ -670,6 +672,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
         isVodRecording: Boolean = false,
         startPositionMs: Long? = null,
         vastTagUrl: String? = playData?.vastTagUrl,
+        contentId: String = streamId,
     ) {
         Log.d(
             TAG,
@@ -711,7 +714,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
             vastTagUrl = vastTagUrl,
         )
 
-        // CMCD (CTA-5004 v2) stream type: the ended stream's recording is plain VOD (st=v); a
+        // CMCD (CTA-5004) stream type: the ended stream's recording is plain VOD (st=v); a
         // DVR-enabled live stream reports st=e (event), a plain live stream st=l. The
         // transmission mode itself is fixed internally by the SDK.
         (bunnyPlayer as? DefaultBunnyPlayer)?.setCmcdStreamType(
@@ -720,6 +723,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
                 dvrEnabled -> CmcdStreamType.EVENT
                 else -> CmcdStreamType.LIVE
             },
+            contentId = contentId,
         )
 
         startPositionOverridesResume = startPositionMs != null && startPositionMs > 0L
@@ -765,7 +769,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
         // read until one exists.
         val providedLibraryId = libraryId ?: sdk.libraryId
 
-        // CMCD (CTA-5004 v2) stream type for VOD playback (st=v).
+        // CMCD (CTA-5004) stream type for VOD playback (st=v).
         (bunnyPlayer as? DefaultBunnyPlayer)?.setCmcdStreamType(CmcdStreamType.VOD)
 
         // The outgoing position was banked at the top of this method, while it was still current.
@@ -979,6 +983,8 @@ class BunnyStreamPlayer @JvmOverloads constructor(
             // license themselves without the Referer header the local player sends.
             token = token,
             expires = expires,
+            // CMCD follows the instance this view plays from, like the User-Agent above.
+            cmcd = runCatching { sdk.config.cmcd }.getOrNull(),
         )
         playerView.bunnyPlayer = bunnyPlayer
 
