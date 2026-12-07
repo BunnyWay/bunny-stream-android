@@ -59,6 +59,9 @@ internal object CmcdBeacons {
  *    the same content in that time (the live screen's recovery loop, a user tapping retry)
  *    continues it instead of opening a new one.
  * Either way the viewer's attempt stays one CMCD session: same `sid`, `sn` going on.
+ *
+ * Every call first drops the parked sessions whose window has passed, whatever their content, so
+ * failures across many videos do not pile up.
  */
 internal object CmcdPendingSessions {
     private class Entry(val reporter: CmcdEventReporter, val parkedAtMs: Long?)
@@ -77,6 +80,7 @@ internal object CmcdPendingSessions {
     /** Parks the session of a failed playback so a retry of [contentId] can continue it. */
     @Synchronized
     fun park(contentId: String, reporter: CmcdEventReporter) {
+        evictExpired()
         entries[contentId] = Entry(reporter, parkedAtMs = clock())
     }
 
@@ -91,17 +95,27 @@ internal object CmcdPendingSessions {
     /** Drops [reporter] when the live screen goes away without the player having taken it. */
     @Synchronized
     fun remove(contentId: String, reporter: CmcdEventReporter) {
+        evictExpired()
         if (entries[contentId]?.reporter === reporter) entries.remove(contentId)
     }
 
+    /** For tests: how many sessions are pending. */
+    @Synchronized
+    internal fun size(): Int {
+        evictExpired()
+        return entries.size
+    }
+
     private fun live(contentId: String): CmcdEventReporter? {
-        val entry = entries[contentId] ?: return null
-        val parkedAt = entry.parkedAtMs
-        if (parkedAt != null && clock() - parkedAt > RECOVERY_WINDOW_MS) {
-            entries.remove(contentId)
-            return null
+        evictExpired()
+        return entries[contentId]?.reporter
+    }
+
+    private fun evictExpired() {
+        val now = clock()
+        entries.values.removeAll { entry ->
+            entry.parkedAtMs?.let { now - it > RECOVERY_WINDOW_MS } ?: false
         }
-        return entry.reporter
     }
 
     /** How long a failed playback's session waits for a retry. */

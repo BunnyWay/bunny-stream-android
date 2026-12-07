@@ -93,6 +93,24 @@ class CmcdEventModeTest {
     }
 
     @Test
+    fun `expired parked sessions are dropped by any call, not only one for their content`() {
+        var now = 0L
+        CmcdPendingSessions.clock = { now }
+        try {
+            val before = CmcdPendingSessions.size()
+            CmcdPendingSessions.park("failed-a", reporter("a"))
+            CmcdPendingSessions.park("failed-b", reporter("b"))
+            assertEquals(before + 2, CmcdPendingSessions.size())
+            now += CmcdPendingSessions.RECOVERY_WINDOW_MS + 1
+            // Watching other content is enough to let the failed ones go.
+            CmcdPendingSessions.peek("other")
+            assertEquals(before, CmcdPendingSessions.size())
+        } finally {
+            CmcdPendingSessions.clock = System::currentTimeMillis
+        }
+    }
+
+    @Test
     fun `a waiting live session never expires`() {
         var now = 0L
         CmcdPendingSessions.clock = { now }

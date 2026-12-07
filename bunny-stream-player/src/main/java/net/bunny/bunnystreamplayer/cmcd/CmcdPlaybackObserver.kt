@@ -14,6 +14,10 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
  * the video rendition the decoder switches to. All of it runs on the player's application thread,
  * which is what the tracker requires.
  *
+ * Only the content is tracked: while an ad (an IMA pre-, mid- or post-roll) plays, the tracker keeps
+ * the content's last state, the ad's renditions are not bitrate changes, and the content has not
+ * started until its own playback advances.
+ *
  * One observer per player: [attach] after building the player, [detach] before releasing it.
  */
 @SuppressLint("UnsafeOptInUsageError")
@@ -29,7 +33,7 @@ internal class CmcdPlaybackObserver(
     /** Set by a seek, cleared once the player is no longer buffering for it. */
     private var seeking = false
 
-    /** Whether the playhead has advanced once in this session. */
+    /** Whether the content's playhead has advanced once in this session; ads do not count. */
     private var hasStarted = false
 
     fun attach() {
@@ -52,10 +56,6 @@ internal class CmcdPlaybackObserver(
         if (reason == Player.DISCONTINUITY_REASON_SEEK) seeking = true
     }
 
-    override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (isPlaying) hasStarted = true
-    }
-
     // Called after the individual callbacks of the same batch, so the flags above are current.
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(*STATE_EVENTS)) update()
@@ -66,6 +66,7 @@ internal class CmcdPlaybackObserver(
         format: Format,
         decoderReuseEvaluation: DecoderReuseEvaluation?,
     ) {
+        if (eventTime.mediaPeriodId?.isAd == true) return
         val kbps = format.bitrate.takeIf { it != Format.NO_VALUE && it > 0 }?.let { it / BITS_PER_KILOBIT }
         tracker.onVideoBitrate(kbps, clock())
     }
@@ -74,19 +75,16 @@ internal class CmcdPlaybackObserver(
         // A seek inside the buffer never leaves READY, so "seeking" only lasts while the player is
         // actually buffering for it.
         if (player.playbackState != Player.STATE_BUFFERING) seeking = false
-        val facts = CmcdPlayerFacts(
+        val facts = contentFacts(
             playWhenReady = player.playWhenReady,
-            playbackState = when (player.playbackState) {
-                Player.STATE_BUFFERING -> CmcdPlayerFacts.Phase.BUFFERING
-                Player.STATE_READY -> CmcdPlayerFacts.Phase.READY
-                Player.STATE_ENDED -> CmcdPlayerFacts.Phase.ENDED
-                else -> CmcdPlayerFacts.Phase.IDLE
-            },
+            playbackState = player.playbackState,
             isPlaying = player.isPlaying,
+            isPlayingAd = player.isPlayingAd,
             seeking = seeking,
             hasStarted = hasStarted,
             failed = player.playerError != null,
-        )
+        ) ?: return
+        hasStarted = facts.hasStarted
         schedule(tracker.onFacts(facts, clock()))
     }
 
@@ -95,10 +93,42 @@ internal class CmcdPlaybackObserver(
         if (delayMs != null) handler.postDelayed(flush, delayMs)
     }
 
-    private companion object {
-        const val BITS_PER_KILOBIT = 1_000L
+    internal companion object {
+        private const val BITS_PER_KILOBIT = 1_000L
 
-        val STATE_EVENTS = intArrayOf(
+        /**
+         * The content's facts from the player's state, or null while an ad plays (unless the
+         * player failed): the ad's playing, buffering and pausing are not the content's. The
+         * content has started once it plays outside an ad; the returned [CmcdPlayerFacts.hasStarted]
+         * carries that on. Checked here rather than on `onIsPlayingChanged`, which does not fire
+         * again when a pre-roll hands over to the content without a pause.
+         */
+        fun contentFacts(
+            playWhenReady: Boolean,
+            playbackState: @Player.State Int,
+            isPlaying: Boolean,
+            isPlayingAd: Boolean,
+            seeking: Boolean,
+            hasStarted: Boolean,
+            failed: Boolean,
+        ): CmcdPlayerFacts? {
+            if (isPlayingAd && !failed) return null
+            return CmcdPlayerFacts(
+                playWhenReady = playWhenReady,
+                playbackState = when (playbackState) {
+                    Player.STATE_BUFFERING -> CmcdPlayerFacts.Phase.BUFFERING
+                    Player.STATE_READY -> CmcdPlayerFacts.Phase.READY
+                    Player.STATE_ENDED -> CmcdPlayerFacts.Phase.ENDED
+                    else -> CmcdPlayerFacts.Phase.IDLE
+                },
+                isPlaying = isPlaying,
+                seeking = seeking,
+                hasStarted = hasStarted || (isPlaying && !isPlayingAd),
+                failed = failed,
+            )
+        }
+
+        private val STATE_EVENTS = intArrayOf(
             Player.EVENT_PLAYBACK_STATE_CHANGED,
             Player.EVENT_PLAY_WHEN_READY_CHANGED,
             Player.EVENT_IS_PLAYING_CHANGED,

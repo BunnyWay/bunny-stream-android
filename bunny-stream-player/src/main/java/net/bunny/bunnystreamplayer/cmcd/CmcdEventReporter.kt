@@ -56,10 +56,17 @@ internal data class CmcdEventContext(
 internal class CmcdEventReporter(
     val sessionId: String,
     private val contentId: String,
-    val streamType: CmcdStreamType,
+    streamType: CmcdStreamType,
     context: () -> CmcdEventContext,
     sink: (record: String, urgent: Boolean) -> Unit,
 ) {
+    /**
+     * Sent as `st`. Settable because the live screen opens a waiting session as `l` before it
+     * knows how the stream will play; the player taking it over sets the type it plays it as
+     * (`e` for a stream with DVR), so beacons and media requests agree.
+     */
+    var streamType: CmcdStreamType = streamType
+
     /**
      * Receives each record. Settable so whoever continues the session (the player taking over from
      * the live screen) sends through its own sender, with its own endpoint.

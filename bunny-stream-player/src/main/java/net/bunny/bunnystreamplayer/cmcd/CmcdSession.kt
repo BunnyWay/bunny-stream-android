@@ -29,10 +29,10 @@ internal enum class CmcdObjectType(val code: String) {
  *
  * @param bufferLengthMs buffered media ahead of the playhead (`bl`).
  * @param bufferStarved whether playback is stalled on an empty buffer (`bs`).
- * @param videoBitrateKbps encoded bitrate of the selected video rendition (`br` on video objects),
- *   null when unknown.
- * @param audioBitrateKbps encoded bitrate of the selected audio rendition (`br` on audio objects),
- *   null when unknown.
+ * @param videoBitrateKbps encoded bitrate of the playing video rendition, null when unknown: event
+ *   mode's `br`, and request mode's on video objects whose own rendition is not known.
+ * @param audioBitrateKbps encoded bitrate of the playing audio rendition, null when unknown: request
+ *   mode's `br` on audio objects whose own rendition is not known.
  * @param measuredThroughputKbps the player's throughput estimate (`mtp`), null when unknown.
  */
 internal data class CmcdPlayerSnapshot(
@@ -61,6 +61,9 @@ internal data class CmcdPlayerSnapshot(
  *   invoked from ExoPlayer loader threads.
  * @param segmentDurationMs the duration of the segment at a request URL (`d`), null when unknown.
  *   Must be thread-safe, like [snapshotProvider].
+ * @param segmentBitrateKbps the bitrate of the rendition the segment at a request URL belongs to
+ *   (`br`), null when unknown, in which case the snapshot's bitrate stands in. Must be
+ *   thread-safe, like [snapshotProvider].
  */
 internal class CmcdSession(
     val contentId: String,
@@ -69,6 +72,7 @@ internal class CmcdSession(
     val sessionId: String = UUID.randomUUID().toString(),
     private val snapshotProvider: () -> CmcdPlayerSnapshot = { CmcdPlayerSnapshot() },
     private val segmentDurationMs: (url: String) -> Long? = { null },
+    private val segmentBitrateKbps: (url: String) -> Long? = { null },
 ) {
     /**
      * Startup: true until the first audio or video segment is requested. Manifests and init
@@ -84,7 +88,8 @@ internal class CmcdSession(
      * is idempotent.
      */
     fun appendCmcdQuery(uri: Uri): Uri {
-        val value = queryValueForSegment(uri.lastPathSegment, segmentDurationMs(uri.toString()))
+        val url = uri.toString()
+        val value = queryValueForSegment(uri.lastPathSegment, segmentDurationMs(url), segmentBitrateKbps(url))
         return uri.buildUpon().appendQueryParameter(QUERY_KEY, value).build()
     }
 
@@ -92,28 +97,38 @@ internal class CmcdSession(
      * The `CMCD=` value for a request whose last path segment is [lastSegment]. Advances the startup
      * state when the segment is an audio or video segment, so `su` appears on the initial
      * manifests, the init segments and the first segment, then drops. [durationMs] is the segment's duration (`d`), used
-     * only when the request is an audio or video segment.
+     * only when the request is an audio or video segment. [bitrateKbps] is the bitrate of the
+     * segment's rendition (`br`), used for media objects in place of the snapshot's.
      */
-    internal fun queryValueForSegment(lastSegment: String?, durationMs: Long? = null): String {
+    internal fun queryValueForSegment(
+        lastSegment: String?,
+        durationMs: Long? = null,
+        bitrateKbps: Long? = null,
+    ): String {
         val ot = objectTypeForSegment(lastSegment)
-        val value = queryValue(ot, snapshotProvider(), durationMs)
+        val value = queryValue(ot, snapshotProvider(), durationMs, bitrateKbps)
         if (ot == CmcdObjectType.VIDEO || ot == CmcdObjectType.AUDIO) startup.set(false)
         return value
     }
 
     /** The value of the `CMCD=` query argument. Percent-encoding is applied by the URI builder. */
-    internal fun queryValue(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot, durationMs: Long? = null): String =
-        CmcdEncoder.encode(requestKeys(ot, snapshot, durationMs))
+    internal fun queryValue(
+        ot: CmcdObjectType,
+        snapshot: CmcdPlayerSnapshot,
+        durationMs: Long? = null,
+        bitrateKbps: Long? = null,
+    ): String = CmcdEncoder.encode(requestKeys(ot, snapshot, durationMs, bitrateKbps))
 
     /** The request-mode keys for one request, before serialization. */
     internal fun requestKeys(
         ot: CmcdObjectType,
         snapshot: CmcdPlayerSnapshot,
         durationMs: Long? = null,
+        bitrateKbps: Long? = null,
     ): Map<String, CmcdValue> =
         buildMap {
             put("bl", CmcdValue.Integer(cmcdBufferLength(snapshot.bufferLengthMs)))
-            bitrateFor(ot, snapshot)?.let { put("br", CmcdValue.Integer(it)) }
+            bitrateFor(ot, snapshot, bitrateKbps)?.let { put("br", CmcdValue.Integer(it)) }
             put("bs", CmcdValue.Flag(snapshot.bufferStarved))
             put("cid", CmcdValue.Str(contentId))
             // `d` is the duration of the object requested: media segments only.
@@ -129,11 +144,15 @@ internal class CmcdSession(
             REQUEST_MODE_VERSION?.let { put("v", CmcdValue.Integer(it)) }
         }
 
-    /** `br` is the bitrate of the object requested, so only media objects carry it. */
-    private fun bitrateFor(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot): Long? {
+    /**
+     * `br` is the bitrate of the object requested, so only media objects carry it. The segment's
+     * own rendition, when its playlist told us, wins over the snapshot: during a quality switch the
+     * player downloads the new rendition while it still plays the old one.
+     */
+    private fun bitrateFor(ot: CmcdObjectType, snapshot: CmcdPlayerSnapshot, requestedKbps: Long?): Long? {
         val kbps = when (ot) {
-            CmcdObjectType.VIDEO, CmcdObjectType.INIT -> snapshot.videoBitrateKbps
-            CmcdObjectType.AUDIO -> snapshot.audioBitrateKbps
+            CmcdObjectType.VIDEO, CmcdObjectType.INIT -> requestedKbps ?: snapshot.videoBitrateKbps
+            CmcdObjectType.AUDIO -> requestedKbps ?: snapshot.audioBitrateKbps
             CmcdObjectType.MANIFEST, CmcdObjectType.OTHER -> null
         }
         return kbps?.takeIf { it > 0 }

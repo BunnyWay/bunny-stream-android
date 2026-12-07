@@ -109,6 +109,17 @@ class CmcdSessionTest {
     }
 
     @Test
+    fun `br is the requested segment's rendition when known, not the playing one`() {
+        // Mid upswitch: the decoder still plays 800 kbps from the buffer, the loader fetches 2500.
+        val snapshot = CmcdPlayerSnapshot(videoBitrateKbps = 800, audioBitrateKbps = 64)
+        assertTrue(session { snapshot }.queryValueForSegment("seg.ts", 4_000, 2_500).contains(",br=2500,"))
+        assertTrue(session { snapshot }.queryValueForSegment("init.mp4", null, 2_500).contains(",br=2500,"))
+        assertTrue(session { snapshot }.queryValueForSegment("audio.m4a", 4_000, 128).contains(",br=128,"))
+        assertTrue("unknown falls back", session { snapshot }.queryValueForSegment("seg.ts", 4_000, null).contains(",br=800,"))
+        assertFalse(session { snapshot }.queryValueForSegment("live.m3u8", null, 2_500).contains("br="))
+    }
+
+    @Test
     fun `br and mtp are left out while unknown`() {
         val value = session { CmcdPlayerSnapshot(videoBitrateKbps = null, measuredThroughputKbps = 0) }
             .queryValueForSegment("seg.ts")

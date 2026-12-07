@@ -52,7 +52,7 @@ import net.bunny.bunnystreamplayer.cmcd.CmcdPlayerSnapshot
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayState
 import net.bunny.bunnystreamplayer.cmcd.CmcdResolver
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlaylistDataSource
-import net.bunny.bunnystreamplayer.cmcd.CmcdSegmentDurations
+import net.bunny.bunnystreamplayer.cmcd.CmcdSegmentIndex
 import net.bunny.bunnystreamplayer.cmcd.CmcdSession
 import net.bunny.bunnystreamplayer.cmcd.CmcdStateTracker
 import net.bunny.bunnystreamplayer.cmcd.CmcdStreamType
@@ -614,11 +614,13 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             while (isActive) {
                 currentPlayer?.let { player ->
                     val exo = localPlayer as? ExoPlayer
+                    // An ad's renditions are not the content's: keep the content's while one plays.
+                    val ad = player.isPlayingAd
                     cmcdSnapshot = CmcdPlayerSnapshot(
                         bufferLengthMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L),
                         bufferStarved = player.playbackState == Player.STATE_BUFFERING,
-                        videoBitrateKbps = exo?.videoFormat.bitrateKbps(),
-                        audioBitrateKbps = exo?.audioFormat.bitrateKbps(),
+                        videoBitrateKbps = if (ad) cmcdSnapshot.videoBitrateKbps else exo?.videoFormat.bitrateKbps(),
+                        audioBitrateKbps = if (ad) cmcdSnapshot.audioBitrateKbps else exo?.audioFormat.bitrateKbps(),
                         measuredThroughputKbps = bandwidthMeter.bitrateEstimate / BITS_PER_KILOBIT,
                     )
                 }
@@ -657,6 +659,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         val reporter = CmcdPendingSessions.take(session.contentId)
             ?.takeIf { it.sessionId == session.sessionId }
             ?.also {
+                it.streamType = session.streamType
                 it.context = context
                 it.sink = cmcdEventSink(sender)
             }
@@ -706,6 +709,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         cmcdIntervalJob = null
         cmcdPlaybackObserver?.detach()
         cmcdPlaybackObserver = null
+        // The reporter may stay parked for a retry; it must not keep this player alive meanwhile.
+        // Whoever takes it over points it at their own player.
+        cmcdEventReporter?.context = { CmcdEventContext() }
+        cmcdEventReporter = null
         cmcdSender?.flush()
         cmcdSender = null
     }
@@ -725,7 +732,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // A new playback starts from a clean snapshot: the previous video's buffer and bitrate
         // must not leak into this one's first requests.
         cmcdSnapshot = CmcdPlayerSnapshot()
-        val durations = CmcdSegmentDurations()
+        val segments = CmcdSegmentIndex()
         // A pending session continues only into the same kind of playback: the recording of an
         // ended stream shares its id with the live edge, but it is a new playback.
         val pendingSessionId = CmcdPendingSessions.peek(contentId)
@@ -737,15 +744,16 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             streamingFormat = streamingFormat,
             sessionId = pendingSessionId ?: UUID.randomUUID().toString(),
             snapshotProvider = { cmcdSnapshot },
-            segmentDurationMs = durations::durationMs,
+            segmentDurationMs = segments::durationMs,
+            segmentBitrateKbps = segments::bitrateKbps,
         )
         cmcdSession = session
         if (!cmcdConfig.requestMode) return http
         // The playlist tap sits outside the resolver, so it sees each request's own URL: the same
-        // one segment URLs are resolved against, and the one `d` is looked up by.
+        // one segment URLs are resolved against, and the one `d` and `br` are looked up by.
         return CmcdPlaylistDataSource.Factory(
             ResolvingDataSource.Factory(http, CmcdResolver(session, contentHost)),
-            durations,
+            segments,
         )
     }
 
