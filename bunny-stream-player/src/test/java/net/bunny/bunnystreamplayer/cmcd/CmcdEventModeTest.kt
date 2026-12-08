@@ -7,6 +7,7 @@ import net.bunny.bunnystreamplayer.livestream.LiveStreamPlayerState.OfflineReaso
 import net.bunny.bunnystreamplayer.livestream.isWaitingForLive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -53,23 +54,39 @@ class CmcdEventModeTest {
     }
 
     @Test
-    fun `the player takes the waiting session over once, keeping its sid`() {
-        val waiting = CmcdPendingSessions.getOrCreate("s1") { reporter("waiting-sid") }
-        assertSame(waiting, CmcdPendingSessions.getOrCreate("s1") { reporter("other") })
-        assertEquals("waiting-sid", CmcdPendingSessions.peek("s1")?.sessionId)
-        assertSame(waiting, CmcdPendingSessions.take("s1"))
-        assertNull(CmcdPendingSessions.take("s1"))
+    fun `a live screen's session is one reporter for waiting, live and recording`() {
+        val waiting = CmcdPendingSessions.hold("s1", "screen-sid") { reporter("screen-sid") }
+        // The live edge's player, then the recording's: same reporter, so sn carries on.
+        assertSame(waiting, CmcdPendingSessions.hold("s1", "screen-sid") { reporter("screen-sid") })
+        assertSame(waiting, CmcdPendingSessions.hold("s1", "screen-sid") { reporter("screen-sid") })
+        assertEquals("screen-sid", CmcdPendingSessions.peek("s1")?.sessionId)
+        CmcdPendingSessions.release("s1", "screen-sid")
+        assertNull(CmcdPendingSessions.peek("s1"))
     }
 
     @Test
-    fun `remove only drops the reporter it was given`() {
-        val first = CmcdPendingSessions.getOrCreate("s2") { reporter() }
-        CmcdPendingSessions.take("s2")
-        val second = CmcdPendingSessions.getOrCreate("s2") { reporter() }
-        CmcdPendingSessions.remove("s2", first)
+    fun `another screen's session replaces the held one, and release drops only its own`() {
+        val first = CmcdPendingSessions.hold("s2", "a") { reporter("a") }
+        val second = CmcdPendingSessions.hold("s2", "b") { reporter("b") }
+        assertNotSame(first, second)
+        CmcdPendingSessions.release("s2", "a")
         assertSame(second, CmcdPendingSessions.peek("s2"))
-        CmcdPendingSessions.remove("s2", second)
+        CmcdPendingSessions.release("s2", "b")
         assertNull(CmcdPendingSessions.peek("s2"))
+    }
+
+    @Test
+    fun `a retry takes a parked session once, and remove only drops the reporter it was given`() {
+        val failed = reporter("failed")
+        CmcdPendingSessions.park("s3", failed)
+        assertSame(failed, CmcdPendingSessions.take("s3"))
+        assertNull(CmcdPendingSessions.take("s3"))
+        val other = reporter("other")
+        CmcdPendingSessions.park("s3", other)
+        CmcdPendingSessions.remove("s3", failed)
+        assertSame(other, CmcdPendingSessions.peek("s3"))
+        CmcdPendingSessions.remove("s3", other)
+        assertNull(CmcdPendingSessions.peek("s3"))
     }
 
     @Test
@@ -111,13 +128,14 @@ class CmcdEventModeTest {
     }
 
     @Test
-    fun `a waiting live session never expires`() {
+    fun `a live screen's session never expires`() {
         var now = 0L
         CmcdPendingSessions.clock = { now }
         try {
-            val waiting = CmcdPendingSessions.getOrCreate("live") { reporter("w") }
+            val held = CmcdPendingSessions.hold("live", "w") { reporter("w") }
             now += 10 * CmcdPendingSessions.RECOVERY_WINDOW_MS
-            assertSame(waiting, CmcdPendingSessions.take("live"))
+            assertSame(held, CmcdPendingSessions.hold("live", "w") { reporter("w") })
+            CmcdPendingSessions.release("live", "w")
         } finally {
             CmcdPendingSessions.clock = System::currentTimeMillis
         }

@@ -661,6 +661,12 @@ class BunnyStreamPlayer @JvmOverloads constructor(
      * @param contentId the CMCD `cid`: the stream's own id. [streamId] can differ, e.g. the
      *                  surface key the live screen uses for a stream's recording.
      */
+    /**
+     * The CMCD `sid` of the next [playLiveUrl] when the screen owns the session: the live screen
+     * keeps one for waiting, the live edge and the recording. Null opens a session per playback.
+     */
+    internal var cmcdSessionId: String? = null
+
     fun playLiveUrl(
         libraryId: Long,
         streamId: String,
@@ -724,6 +730,7 @@ class BunnyStreamPlayer @JvmOverloads constructor(
                 else -> CmcdStreamType.LIVE
             },
             contentId = contentId,
+            sessionId = cmcdSessionId,
         )
 
         startPositionOverridesResume = startPositionMs != null && startPositionMs > 0L

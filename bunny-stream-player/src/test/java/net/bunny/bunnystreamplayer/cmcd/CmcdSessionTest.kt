@@ -52,12 +52,13 @@ class CmcdSessionTest {
         val s = session(CmcdStreamType.LIVE) {
             CmcdPlayerSnapshot(
                 bufferLengthMs = 3_449,
-                bufferStarved = true,
+                buffering = true,
                 videoBitrateKbps = 2_500,
                 audioBitrateKbps = 128,
                 measuredThroughputKbps = 12_345,
             )
         }
+        s.onRebuffer()
         assertEquals(
             "bl=3400,br=2500,bs,cid=\"$cid\",mtp=12300,ot=v,sf=h,sid=\"$sid\",st=l,su",
             s.queryValueForSegment("segment_1.ts"),
@@ -83,9 +84,12 @@ class CmcdSessionTest {
     }
 
     @Test
-    fun `bs is present only when the buffer is starved`() {
-        assertFalse(session { CmcdPlayerSnapshot(bufferStarved = false) }.queryValueForSegment("live.m3u8").contains("bs"))
-        assertTrue(session { CmcdPlayerSnapshot(bufferStarved = true) }.queryValueForSegment("live.m3u8").contains(",bs,"))
+    fun `bs is absent without a stall, buffering alone included`() {
+        assertFalse(session().queryValueForSegment("seg.ts").contains("bs"))
+        assertFalse(
+            "buffering alone (start, seek) is not a stall",
+            session { CmcdPlayerSnapshot(buffering = true) }.queryValueForSegment("seg.ts").contains("bs"),
+        )
     }
 
     @Test
@@ -155,13 +159,25 @@ class CmcdSessionTest {
     @Test
     fun `su comes back while the buffer is empty after startup`() {
         var starved = false
-        val s = session { CmcdPlayerSnapshot(bufferLengthMs = 10, bufferStarved = starved) }
+        val s = session { CmcdPlayerSnapshot(bufferLengthMs = 10, buffering = starved) }
         s.queryValueForSegment("seg0.ts")
         assertFalse(s.queryValueForSegment("seg1.ts").contains("su"))
         starved = true
         assertTrue("rebuffering", s.queryValueForSegment("seg2.ts").endsWith(",su"))
         starved = false
         assertFalse(s.queryValueForSegment("seg3.ts").contains("su"))
+    }
+
+    @Test
+    fun `bs goes once per stall, on the next media segment`() {
+        val s = session { CmcdPlayerSnapshot(buffering = true) }
+        s.onRebuffer()
+        assertFalse("a manifest refresh does not take it", s.queryValueForSegment("live.m3u8").contains(",bs"))
+        assertFalse(s.queryValueForSegment("init.mp4").contains(",bs"))
+        assertTrue(s.queryValueForSegment("seg1.ts").contains(",bs,"))
+        assertFalse("still buffering, same stall", s.queryValueForSegment("seg2.ts").contains(",bs"))
+        s.onRebuffer()
+        assertTrue("the next stall", s.queryValueForSegment("audio3.m4a").contains(",bs,"))
     }
 
     @Test

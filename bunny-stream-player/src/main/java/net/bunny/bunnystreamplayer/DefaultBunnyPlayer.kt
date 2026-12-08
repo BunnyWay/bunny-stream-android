@@ -178,6 +178,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     /** The CMCD `cid` of the next playback when it is not the video id. See [setCmcdStreamType]. */
     @Volatile
     private var cmcdContentIdOverride: String? = null
+
+    /** The CMCD `sid` of the next playback when its screen owns one. See [setCmcdStreamType]. */
+    @Volatile
+    private var cmcdScreenSessionId: String? = null
     @Volatile
     private var cmcdSnapshot: CmcdPlayerSnapshot = CmcdPlayerSnapshot()
     private var cmcdSnapshotJob: Job? = null
@@ -186,7 +190,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     internal var cmcdSession: CmcdSession? = null
         private set
 
-    /** CMCD `sta`/`bc` source of the current playback, for event mode. */
+    /** CMCD `sta`/`bc` source of the current playback: event mode's states, request mode's `bs`. */
     internal var cmcdStateTracker: CmcdStateTracker? = null
         private set
 
@@ -195,6 +199,9 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         private set
     private var cmcdPlaybackObserver: CmcdPlaybackObserver? = null
     private var cmcdIntervalJob: Job? = null
+
+    /** What this player pointed [cmcdEventReporter] at, so it only detaches its own context. */
+    private var cmcdReporterContext: (() -> CmcdEventContext)? = null
 
     /** CMCD settings of the current playback, from the instance the view plays from. */
     private var cmcdConfig: CmcdConfig = CmcdConfig()
@@ -595,12 +602,19 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     }
 
     /**
-     * Sets the CMCD `st` for subsequent playback (VOD -> v, live -> l, DVR live -> e) and, when the
-     * engine's video id is not the content's own id, the `cid` to report instead. Internal.
+     * Sets the CMCD `st` for subsequent playback (VOD -> v, live -> l, DVR live -> e), the `cid` to
+     * report instead when the engine's video id is not the content's own id, and the `sid` when
+     * the screen owns the session: the live screen keeps one for waiting, the live edge and the
+     * recording (see [CmcdPendingSessions]). Internal.
      */
-    internal fun setCmcdStreamType(streamType: CmcdStreamType, contentId: String? = null) {
+    internal fun setCmcdStreamType(
+        streamType: CmcdStreamType,
+        contentId: String? = null,
+        sessionId: String? = null,
+    ) {
         cmcdStreamType = streamType
         cmcdContentIdOverride = contentId
+        cmcdScreenSessionId = sessionId
         // The cast receiver needs the same live/VOD distinction: a live
         // LoadRequest must carry STREAM_TYPE_LIVE for live UI on the TV.
         castMediaItemConverter.isLiveStream = streamType != CmcdStreamType.VOD
@@ -618,7 +632,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
                     val ad = player.isPlayingAd
                     cmcdSnapshot = CmcdPlayerSnapshot(
                         bufferLengthMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L),
-                        bufferStarved = player.playbackState == Player.STATE_BUFFERING,
+                        buffering = player.playbackState == Player.STATE_BUFFERING,
                         videoBitrateKbps = if (ad) cmcdSnapshot.videoBitrateKbps else exo?.videoFormat.bitrateKbps(),
                         audioBitrateKbps = if (ad) cmcdSnapshot.audioBitrateKbps else exo?.audioFormat.bitrateKbps(),
                         measuredThroughputKbps = bandwidthMeter.bitrateEstimate / BITS_PER_KILOBIT,
@@ -639,55 +653,76 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     }
 
     /**
-     * Starts CMCD v2 event mode for the playback [player] was built for, when the instance turned
-     * it on: maps the player's state to `sta` (and video bitrate changes to `bc`) and sends event
-     * records with the playback's CMCD session, so records and segment requests share one `sid`.
-     * A live stream that was waiting to start continues the session the live screen opened, and a
-     * retry of a playback that just failed continues the failed one (see [CmcdPendingSessions]).
+     * Tracks the CMCD player state of the playback [player] was built for: request mode's `bs`
+     * (one per stall) and, when the instance turned event mode on, event records with the
+     * playback's CMCD session, so records and segment requests share one `sid`.
      */
     private fun startCmcdStateTracking(player: ExoPlayer) {
         stopCmcdStateTracking()
         val session = cmcdSession ?: return
+        val reporter = startCmcdEventReporter(player, session)
+        if (reporter == null && !cmcdConfig.requestMode) return
+        // Recovering in place takes a parked session off the parking again; a live screen's
+        // session is held by the screen either way.
+        val parksOnFailure = reporter != null && session.sessionId != cmcdScreenSessionId
+        val tracker = CmcdStateTracker(
+            onStateChange = { _, to, at ->
+                // A stall after the content started: the next media request says so, once.
+                if (to == CmcdPlayState.REBUFFERING) session.onRebuffer()
+                if (reporter != null) {
+                    val error = if (to == CmcdPlayState.FATAL) player.playerError else null
+                    reporter.onStateChange(to, at, error?.errorCodeName, error?.httpResponseCode())
+                }
+                // A failed playback is often retried; parking the session lets the retry continue
+                // it instead of opening a new one.
+                if (parksOnFailure && reporter != null) {
+                    if (to == CmcdPlayState.FATAL) {
+                        CmcdPendingSessions.park(session.contentId, reporter)
+                    } else {
+                        CmcdPendingSessions.remove(session.contentId, reporter)
+                    }
+                }
+            },
+            onBitrateChange = { _, to, at -> reporter?.onBitrateChange(to, at) },
+        )
+        cmcdStateTracker = tracker
+        cmcdPlaybackObserver = CmcdPlaybackObserver(player, tracker).also { it.attach() }
+    }
+
+    /**
+     * The event-mode reporter of [session], or null while event mode is off or has no endpoint. A
+     * live screen's session continues the reporter the screen holds (waiting, the live edge, the
+     * recording), and a retry of a playback that just failed continues the failed one.
+     */
+    private fun startCmcdEventReporter(player: ExoPlayer, session: CmcdSession): CmcdEventReporter? {
         val endpoint = cmcdConfig.eventEndpointOrNull(playerSettings?.pullZoneId, currentLibraryId)
         if (endpoint == null) {
             if (cmcdConfig.eventMode) Log.w(TAG, "CMCD event mode skipped: no pull zone for this playback")
-            return
+            return null
         }
         val sender = CmcdBeacons.sender(endpoint, cmcdUserAgent)
         cmcdSender = sender
-        val context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) }
-        val reporter = CmcdPendingSessions.take(session.contentId)
-            ?.takeIf { it.sessionId == session.sessionId }
-            ?.also {
-                it.streamType = session.streamType
-                it.context = context
-                it.sink = cmcdEventSink(sender)
-            }
-            ?: CmcdEventReporter(
+        val newReporter = {
+            CmcdEventReporter(
                 sessionId = session.sessionId,
                 contentId = session.contentId,
                 streamType = session.streamType,
-                context = context,
+                context = { CmcdEventContext() },
                 sink = cmcdEventSink(sender),
             )
-        val tracker = CmcdStateTracker(
-            onStateChange = { _, to, at ->
-                val error = if (to == CmcdPlayState.FATAL) player.playerError else null
-                reporter.onStateChange(to, at, error?.errorCodeName, error?.httpResponseCode())
-                // A failed playback is usually retried (the live screen's recovery loop rebuilds the
-                // player); parking the session lets the retry continue it instead of opening a new
-                // one. Recovering in place takes it off the parking again.
-                if (to == CmcdPlayState.FATAL) {
-                    CmcdPendingSessions.park(session.contentId, reporter)
-                } else {
-                    CmcdPendingSessions.remove(session.contentId, reporter)
-                }
-            },
-            onBitrateChange = { _, to, at -> reporter.onBitrateChange(to, at) },
-        )
+        }
+        val reporter = if (session.sessionId == cmcdScreenSessionId) {
+            CmcdPendingSessions.hold(session.contentId, session.sessionId, newReporter)
+        } else {
+            CmcdPendingSessions.take(session.contentId)?.takeIf { it.sessionId == session.sessionId }
+                ?: newReporter()
+        }
+        val context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) }
+        reporter.streamType = session.streamType
+        reporter.context = context
+        reporter.sink = cmcdEventSink(sender)
         cmcdEventReporter = reporter
-        cmcdStateTracker = tracker
-        cmcdPlaybackObserver = CmcdPlaybackObserver(player, tracker).also { it.attach() }
+        cmcdReporterContext = context
         cmcdIntervalJob = coroutineScope.launch(Dispatchers.Main) {
             while (isActive) {
                 delay(CmcdEventReporter.INTERVAL_MS)
@@ -695,6 +730,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
                 cmcdSender?.flush()
             }
         }
+        return reporter
     }
 
     /** The HTTP status of the request behind this error, when a bad status caused it. */
@@ -709,18 +745,23 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         cmcdIntervalJob = null
         cmcdPlaybackObserver?.detach()
         cmcdPlaybackObserver = null
-        // The reporter may stay parked for a retry; it must not keep this player alive meanwhile.
-        // Whoever takes it over points it at their own player.
-        cmcdEventReporter?.context = { CmcdEventContext() }
+        // The reporter may stay parked for a retry, or held by the live screen for its next player;
+        // it must not keep this player alive meanwhile. The next player may already have pointed
+        // it at itself, so only this player's own context is detached.
+        cmcdEventReporter?.let { reporter ->
+            if (reporter.context === cmcdReporterContext) reporter.context = { CmcdEventContext() }
+        }
         cmcdEventReporter = null
+        cmcdReporterContext = null
+        cmcdStateTracker = null
         cmcdSender?.flush()
         cmcdSender = null
     }
 
     /**
      * Opens the CMCD session of a new playback and, with request mode on, wraps [http] so every
-     * media request gets a CMCD v1 `?CMCD=` query param. Content with a pending session (a live
-     * stream reported as waiting, a playback that just failed) keeps that session's `sid`.
+     * media request gets a CMCD v1 `?CMCD=` query param. A live screen's playback keeps the
+     * screen's `sid`, and the retry of a playback that just failed keeps the failed one's.
      */
     @SuppressLint("UnsafeOptInUsageError")
     private fun buildCmcdDataSourceFactory(
@@ -733,16 +774,16 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // must not leak into this one's first requests.
         cmcdSnapshot = CmcdPlayerSnapshot()
         val segments = CmcdSegmentIndex()
-        // A pending session continues only into the same kind of playback: the recording of an
-        // ended stream shares its id with the live edge, but it is a new playback.
-        val pendingSessionId = CmcdPendingSessions.peek(contentId)
-            ?.takeIf { (it.streamType == CmcdStreamType.VOD) == (cmcdStreamType == CmcdStreamType.VOD) }
-            ?.sessionId
+        // The live screen's session (waiting, live edge, recording), else a failed playback's
+        // session waiting for this retry, else a new one.
+        val sessionId = cmcdScreenSessionId
+            ?: CmcdPendingSessions.peek(contentId)?.sessionId
+            ?: UUID.randomUUID().toString()
         val session = CmcdSession(
             contentId = contentId,
             streamType = cmcdStreamType,
             streamingFormat = streamingFormat,
-            sessionId = pendingSessionId ?: UUID.randomUUID().toString(),
+            sessionId = sessionId,
             snapshotProvider = { cmcdSnapshot },
             segmentDurationMs = segments::durationMs,
             segmentBitrateKbps = segments::bitrateKbps,

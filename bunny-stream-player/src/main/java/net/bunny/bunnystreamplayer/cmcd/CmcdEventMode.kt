@@ -53,11 +53,12 @@ internal object CmcdBeacons {
 
 /**
  * CMCD sessions waiting for a player to continue them, by content id (video or stream id):
- *  - a live stream that has not started yet: the live screen opens the session while the stream is
- *    offline, counting down or showing its trailer, and the player takes it over once it plays;
+ *  - a live screen's session: the live screen owns one session for as long as it shows a stream,
+ *    as the iOS SDK does. It opens it while the stream has not started (offline, counting down,
+ *    showing its trailer) and every player it builds continues it: the live edge, a rebuild after
+ *    a failure, the recording once the stream ended. It is held until the screen goes away;
  *  - a playback that failed: the player parks its session for [RECOVERY_WINDOW_MS], and a retry of
- *    the same content in that time (the live screen's recovery loop, a user tapping retry)
- *    continues it instead of opening a new one.
+ *    the same content in that time (a user tapping retry) continues it instead of opening a new one.
  * Either way the viewer's attempt stays one CMCD session: same `sid`, `sn` going on.
  *
  * Every call first drops the parked sessions whose window has passed, whatever their content, so
@@ -72,10 +73,23 @@ internal object CmcdPendingSessions {
     @Volatile
     internal var clock: () -> Long = System::currentTimeMillis
 
-    /** The waiting session of a live stream; created on first call, kept until taken or removed. */
+    /**
+     * The reporter of [sessionId], a live screen's session, created on first call and held until
+     * [release]. Replaces a pending session of [contentId] that belongs to another session.
+     */
     @Synchronized
-    fun getOrCreate(contentId: String, create: () -> CmcdEventReporter): CmcdEventReporter =
-        live(contentId) ?: create().also { entries[contentId] = Entry(it, parkedAtMs = null) }
+    fun hold(contentId: String, sessionId: String, create: () -> CmcdEventReporter): CmcdEventReporter {
+        val reporter = live(contentId)?.takeIf { it.sessionId == sessionId } ?: create()
+        entries[contentId] = Entry(reporter, parkedAtMs = null)
+        return reporter
+    }
+
+    /** Ends the live screen's session [sessionId]: drops its reporter. */
+    @Synchronized
+    fun release(contentId: String, sessionId: String) {
+        evictExpired()
+        if (entries[contentId]?.reporter?.sessionId == sessionId) entries.remove(contentId)
+    }
 
     /** Parks the session of a failed playback so a retry of [contentId] can continue it. */
     @Synchronized
@@ -92,7 +106,7 @@ internal object CmcdPendingSessions {
     @Synchronized
     fun take(contentId: String): CmcdEventReporter? = live(contentId).also { entries.remove(contentId) }
 
-    /** Drops [reporter] when the live screen goes away without the player having taken it. */
+    /** Drops [reporter] once its playback recovered in place, so it is no longer parked. */
     @Synchronized
     fun remove(contentId: String, reporter: CmcdEventReporter) {
         evictExpired()

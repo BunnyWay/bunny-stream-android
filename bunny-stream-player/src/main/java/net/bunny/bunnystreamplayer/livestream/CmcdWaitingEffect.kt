@@ -3,6 +3,8 @@ package net.bunny.bunnystreamplayer.livestream
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import net.bunny.api.CmcdConfig
@@ -13,7 +15,6 @@ import net.bunny.bunnystreamplayer.cmcd.CmcdPendingSessions
 import net.bunny.bunnystreamplayer.cmcd.CmcdStreamType
 import net.bunny.bunnystreamplayer.cmcd.cmcdEventSink
 import net.bunny.bunnystreamplayer.cmcd.eventEndpointOrNull
-import java.util.UUID
 
 /**
  * Whether this state is a live stream that has not started yet: offline because it is not active,
@@ -27,13 +28,15 @@ internal fun LiveStreamPlayerState.isWaitingForLive(): Boolean = when (this) {
 
 /**
  * Reports a live stream that is waiting to start as CMCD v2 `ce` "waiting" events, when the
- * instance has event mode on: one when waiting starts, then one every 30 s. The session stays in
- * [CmcdPendingSessions] when waiting ends, so the player continues it once the stream plays; it is
- * dropped when the live screen goes away first.
+ * instance has event mode on: one when waiting starts, then one every 30 s, in the live screen's
+ * session [sessionId]. The session's reporter is held in [CmcdPendingSessions] for as long as the
+ * screen shows [streamId], so every player the screen builds continues it (the live edge, a
+ * rebuild, the recording); it is released when the screen goes away.
  */
 @Composable
 internal fun CmcdWaitingEffect(
     streamId: String,
+    sessionId: String,
     waiting: Boolean,
     config: CmcdConfig?,
     userAgent: String?,
@@ -41,12 +44,12 @@ internal fun CmcdWaitingEffect(
     libraryId: Long? = null,
 ) {
     val endpoint = config?.eventEndpointOrNull(pullZoneId, libraryId)
-    LaunchedEffect(streamId, waiting, endpoint, userAgent) {
+    LaunchedEffect(streamId, sessionId, waiting, endpoint, userAgent) {
         if (!waiting || endpoint == null) return@LaunchedEffect
         val sender = CmcdBeacons.sender(endpoint, userAgent)
-        val reporter = CmcdPendingSessions.getOrCreate(streamId) {
+        val reporter = CmcdPendingSessions.hold(streamId, sessionId) {
             CmcdEventReporter(
-                sessionId = UUID.randomUUID().toString(),
+                sessionId = sessionId,
                 contentId = streamId,
                 streamType = CmcdStreamType.LIVE,
                 context = { CmcdEventContext() },
@@ -62,14 +65,13 @@ internal fun CmcdWaitingEffect(
             sender.flush()
         }
     }
-    DisposableEffect(streamId, endpoint, userAgent) {
+    // Keyed on the session alone: the endpoint arriving later must not end it.
+    val currentEndpoint by rememberUpdatedState(endpoint)
+    val currentUserAgent by rememberUpdatedState(userAgent)
+    DisposableEffect(streamId, sessionId) {
         onDispose {
-            val reporter = CmcdPendingSessions.peek(streamId) ?: return@onDispose
-            // Still waiting means the player never took it over: this session ends here.
-            if (reporter.waiting) {
-                CmcdPendingSessions.remove(streamId, reporter)
-                if (endpoint != null) CmcdBeacons.sender(endpoint, userAgent).flush()
-            }
+            CmcdPendingSessions.release(streamId, sessionId)
+            currentEndpoint?.let { CmcdBeacons.sender(it, currentUserAgent).flush() }
         }
     }
 }

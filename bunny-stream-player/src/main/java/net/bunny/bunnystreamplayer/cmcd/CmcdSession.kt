@@ -28,7 +28,8 @@ internal enum class CmcdObjectType(val code: String) {
  * the CTA-5004 rounding.
  *
  * @param bufferLengthMs buffered media ahead of the playhead (`bl`).
- * @param bufferStarved whether playback is stalled on an empty buffer (`bs`).
+ * @param buffering whether the player is buffering, for whatever reason (start, seek or stall). It
+ *   keeps `su` on; `bs` is not this but one flag per stall, see [CmcdSession.onRebuffer].
  * @param videoBitrateKbps encoded bitrate of the playing video rendition, null when unknown: event
  *   mode's `br`, and request mode's on video objects whose own rendition is not known.
  * @param audioBitrateKbps encoded bitrate of the playing audio rendition, null when unknown: request
@@ -37,7 +38,7 @@ internal enum class CmcdObjectType(val code: String) {
  */
 internal data class CmcdPlayerSnapshot(
     val bufferLengthMs: Long = 0L,
-    val bufferStarved: Boolean = false,
+    val buffering: Boolean = false,
     val videoBitrateKbps: Long? = null,
     val audioBitrateKbps: Long? = null,
     val measuredThroughputKbps: Long? = null,
@@ -81,6 +82,18 @@ internal class CmcdSession(
      */
     private val startup = AtomicBoolean(true)
 
+    /** Set by [onRebuffer], taken by the next audio or video segment request, which sends `bs`. */
+    private val stalled = AtomicBoolean(false)
+
+    /**
+     * The content stalled after it had started (not its start, a seek or an ad): the next audio or
+     * video segment request carries `bs`, once, as CTA-5004 defines it ("the buffer was starved at
+     * some point between the prior request and this one") and as the iOS SDK sends it.
+     */
+    fun onRebuffer() {
+        stalled.set(true)
+    }
+
     /**
      * Returns [uri] with a `CMCD=` query parameter. Source URIs never carry CMCD, and
      * [ResolvingDataSource][androidx.media3.datasource.ResolvingDataSource] resolves each DataSpec
@@ -106,8 +119,10 @@ internal class CmcdSession(
         bitrateKbps: Long? = null,
     ): String {
         val ot = objectTypeForSegment(lastSegment)
-        val value = queryValue(ot, snapshotProvider(), durationMs, bitrateKbps)
-        if (ot == CmcdObjectType.VIDEO || ot == CmcdObjectType.AUDIO) startup.set(false)
+        val media = ot == CmcdObjectType.VIDEO || ot == CmcdObjectType.AUDIO
+        val starved = media && stalled.getAndSet(false)
+        val value = queryValue(ot, snapshotProvider(), durationMs, bitrateKbps, starved)
+        if (media) startup.set(false)
         return value
     }
 
@@ -117,7 +132,8 @@ internal class CmcdSession(
         snapshot: CmcdPlayerSnapshot,
         durationMs: Long? = null,
         bitrateKbps: Long? = null,
-    ): String = CmcdEncoder.encode(requestKeys(ot, snapshot, durationMs, bitrateKbps))
+        bufferStarved: Boolean = false,
+    ): String = CmcdEncoder.encode(requestKeys(ot, snapshot, durationMs, bitrateKbps, bufferStarved))
 
     /** The request-mode keys for one request, before serialization. */
     internal fun requestKeys(
@@ -125,11 +141,12 @@ internal class CmcdSession(
         snapshot: CmcdPlayerSnapshot,
         durationMs: Long? = null,
         bitrateKbps: Long? = null,
+        bufferStarved: Boolean = false,
     ): Map<String, CmcdValue> =
         buildMap {
             put("bl", CmcdValue.Integer(cmcdBufferLength(snapshot.bufferLengthMs)))
             bitrateFor(ot, snapshot, bitrateKbps)?.let { put("br", CmcdValue.Integer(it)) }
-            put("bs", CmcdValue.Flag(snapshot.bufferStarved))
+            put("bs", CmcdValue.Flag(bufferStarved))
             put("cid", CmcdValue.Str(contentId))
             // `d` is the duration of the object requested: media segments only.
             if (ot == CmcdObjectType.VIDEO || ot == CmcdObjectType.AUDIO) {
@@ -140,7 +157,7 @@ internal class CmcdSession(
             put("sf", CmcdValue.Token(streamingFormat))
             put("sid", CmcdValue.Str(sessionId))
             put("st", CmcdValue.Token(streamType.code))
-            put("su", CmcdValue.Flag(startup.get() || snapshot.bufferStarved))
+            put("su", CmcdValue.Flag(startup.get() || snapshot.buffering))
             REQUEST_MODE_VERSION?.let { put("v", CmcdValue.Integer(it)) }
         }
 

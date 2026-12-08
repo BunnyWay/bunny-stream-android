@@ -16,9 +16,10 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   send Common Media Client Data beacons to Bunny's collector: play state changes, a heartbeat
   every 30 s, bitrate changes and fatal errors with the player's error code and HTTP status, and,
   while a live stream has not started yet, a "waiting" event every 30 s. A playback's beacons and
-  its media requests share one session id, and a live stream keeps the session from waiting
-  through playback, including the retries while the stream comes up and any retry within a minute
-  of a failure. Beacons are batched, retried when they fail and capped at 500 waiting records.
+  its media requests share one session id. The live player keeps one session for as long as it
+  shows a stream, as the iOS SDK does: waiting, the live edge, the retries after a failure and the
+  recording once the stream ended all report it. A VOD retry within a minute of a failure keeps
+  the failed playback's session. Beacons are batched, retried when they fail and capped at 500 waiting records.
   Beacons name the library's pull zone, read from the `/play` endpoint, which the collector
   requires: a playback whose play data has no pull zone sends no beacons, and a live stream starts
   reporting "waiting" once its play data has arrived. Off by default;
@@ -41,7 +42,9 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   of an audio or video segment, read from its HLS playlist. `bl` and `mtp` are rounded to 100 ms
   and 100 kbps, as CTA-5004 requires, and the payload is encoded as an RFC 8941 dictionary. `su`
   (startup) now stays on through the init segments up to the first media segment, and comes back
-  while the player rebuffers or seeks. Nothing to change in your app.
+  while the player rebuffers or seeks. `bs` (buffer starvation) is sent once per stall, on the
+  first media segment request after it, and only once playback has started: startup, seeks and
+  ads no longer count as stalls. Nothing to change in your app.
 
 ### Fixed
 

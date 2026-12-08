@@ -175,7 +175,8 @@ the player's error code on a fatal error).
   and events: play state changes, a heartbeat every 30 s, bitrate changes, fatal errors (with
   the player's error code), and,
   for a live stream that has not started yet, a "waiting" event every 30 s. Records of one
-  playback share a session id with its media requests.
+  playback share a session id with its media requests; the live player keeps one session for a
+  stream's waiting, live edge and recording.
 
 Both are set per instance:
 
