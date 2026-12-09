@@ -113,6 +113,8 @@ class CmcdEventReporterTest {
         assertEquals("2", first["v"])
         for (absent in listOf("sta", "pt", "bl", "br", "mtp")) assertFalse("$absent on waiting", absent in first)
         assertEquals(listOf("1", "2"), sent.map { keys(it.record)["sn"] })
+        // The first goes out at once; the heartbeat ones with the next batch.
+        assertEquals(listOf(true, false), sent.map { it.urgent })
     }
 
     @Test

@@ -42,8 +42,8 @@ internal data class CmcdEventContext(
  *    `ec` and the HTTP status of a failed request as `rc` when there are some;
  *  - `bc` on a video bitrate change;
  *  - `t` on every [onInterval] while a playback is active (not ended or failed);
- *  - `ce` with `cen="waiting"` when waiting for a live stream starts and on every [onInterval]
- *    while it lasts. Bunny's spec sends it without `sta`, since no playback exists yet, and
+ *  - `ce` with `cen="waiting"` when waiting for a live stream starts, sent urgently like the iOS
+ *    SDK does, and on every [onInterval] while it lasts. Bunny's spec sends it without `sta`, since no playback exists yet, and
  *    without the playback keys.
  *
  * Not thread-safe: call every method from one thread.
@@ -109,14 +109,14 @@ internal class CmcdEventReporter(
 
     /** Marks the start or the end of waiting for a live stream; the start sends a `ce` at once. */
     fun setWaiting(waiting: Boolean, nowMs: Long) {
-        if (waiting && !this.waiting) emitWaiting(nowMs)
+        if (waiting && !this.waiting) emitWaiting(nowMs, urgent = true)
         this.waiting = waiting
     }
 
     /** The 30 s heartbeat: `ce` "waiting" while waiting, `t` while a playback is active. */
     fun onInterval(nowMs: Long) {
         when {
-            waiting -> emitWaiting(nowMs)
+            waiting -> emitWaiting(nowMs, urgent = false)
             isActive() -> emit(CmcdEventType.TIME_INTERVAL, nowMs, urgent = false)
         }
     }
@@ -126,8 +126,8 @@ internal class CmcdEventReporter(
         return s != CmcdPlayState.ENDED && s != CmcdPlayState.FATAL
     }
 
-    private fun emitWaiting(nowMs: Long) {
-        emit(CmcdEventType.CUSTOM, nowMs, urgent = false, customName = WAITING_EVENT, waitingRecord = true)
+    private fun emitWaiting(nowMs: Long, urgent: Boolean) {
+        emit(CmcdEventType.CUSTOM, nowMs, urgent = urgent, customName = WAITING_EVENT, waitingRecord = true)
     }
 
     private fun emit(
