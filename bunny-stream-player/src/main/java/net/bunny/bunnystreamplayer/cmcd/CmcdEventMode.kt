@@ -8,7 +8,7 @@ import java.util.concurrent.Executors
  * The beacon endpoint of [this] config for content in [pullZoneId] and [videoLibraryId], or null
  * while event mode is off or the pull zone is not known yet.
  *
- * The collector refuses a batch without `pullZoneId` (HTTP 400, dropped), so records sent before
+ * The collector rejects records without `pullZoneId` (confirmed by bunny), so records sent before
  * the play data arrived, or for a playback that has none, were lost anyway. Returning null instead
  * keeps them from being produced: the live screen starts reporting once the play data brings the
  * pull zone, and a playback without it sends nothing. A configured endpoint that already carries

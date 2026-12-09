@@ -61,9 +61,9 @@ internal class CmcdEventReporter(
     sink: (record: String, urgent: Boolean) -> Unit,
 ) {
     /**
-     * Sent as `st`. Settable because the live screen opens a waiting session as `l` before it
-     * knows how the stream will play; the player taking it over sets the type it plays it as
-     * (`e` for a stream with DVR), so beacons and media requests agree.
+     * Sent as `st`. Settable because the live screen keeps one session from waiting (`l`) to the
+     * recording of the ended stream; the player taking it over sets the type it plays it as
+     * (`v` for the recording), so beacons and media requests agree.
      */
     var streamType: CmcdStreamType = streamType
 

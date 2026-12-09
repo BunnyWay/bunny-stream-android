@@ -602,7 +602,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     }
 
     /**
-     * Sets the CMCD `st` for subsequent playback (VOD -> v, live -> l, DVR live -> e), the `cid` to
+     * Sets the CMCD `st` for subsequent playback (VOD -> v, live with or without DVR -> l), the `cid` to
      * report instead when the engine's video id is not the content's own id, and the `sid` when
      * the screen owns the session: the live screen keeps one for waiting, the live edge and the
      * recording (see [CmcdPendingSessions]). Internal.

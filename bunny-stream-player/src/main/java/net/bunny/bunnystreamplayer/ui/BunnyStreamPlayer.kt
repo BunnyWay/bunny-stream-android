@@ -720,15 +720,11 @@ class BunnyStreamPlayer @JvmOverloads constructor(
             vastTagUrl = vastTagUrl,
         )
 
-        // CMCD (CTA-5004) stream type: the ended stream's recording is plain VOD (st=v); a
-        // DVR-enabled live stream reports st=e (event), a plain live stream st=l. The
-        // transmission mode itself is fixed internally by the SDK.
+        // CMCD (CTA-5004) stream type: the ended stream's recording is plain VOD (st=v), a live
+        // stream st=l with or without DVR. The transmission mode itself is fixed internally by
+        // the SDK.
         (bunnyPlayer as? DefaultBunnyPlayer)?.setCmcdStreamType(
-            when {
-                isVodRecording -> CmcdStreamType.VOD
-                dvrEnabled -> CmcdStreamType.EVENT
-                else -> CmcdStreamType.LIVE
-            },
+            if (isVodRecording) CmcdStreamType.VOD else CmcdStreamType.LIVE,
             contentId = contentId,
             sessionId = cmcdSessionId,
         )

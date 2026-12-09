@@ -69,7 +69,6 @@ class CmcdSessionTest {
     fun `stream type maps to st l v e`() {
         assertTrue(session(CmcdStreamType.LIVE).queryValueForSegment("live.m3u8").contains(",st=l,"))
         assertTrue(session(CmcdStreamType.VOD).queryValueForSegment("live.m3u8").contains(",st=v,"))
-        assertTrue(session(CmcdStreamType.EVENT).queryValueForSegment("live.m3u8").contains(",st=e,"))
     }
 
     @Test

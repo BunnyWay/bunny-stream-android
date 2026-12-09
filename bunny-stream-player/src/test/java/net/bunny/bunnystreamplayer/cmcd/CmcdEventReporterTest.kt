@@ -58,12 +58,12 @@ class CmcdEventReporterTest {
 
     @Test
     fun `a session taken over as another stream type reports it, keeping sid and sn`() {
-        // The live screen opens the waiting session as `l`; a stream with DVR plays as `e`.
+        // The live screen opens the waiting session as `l`; the ended stream's recording plays as `v`.
         val r = reporter(CmcdStreamType.LIVE)
         r.setWaiting(true, 1)
-        r.streamType = CmcdStreamType.EVENT
+        r.streamType = CmcdStreamType.VOD
         r.onStateChange(CmcdPlayState.STARTING, 2)
-        assertEquals(listOf("l", "e"), sent.map { keys(it.record)["st"] })
+        assertEquals(listOf("l", "v"), sent.map { keys(it.record)["st"] })
         assertEquals(listOf("1", "2"), sent.map { keys(it.record)["sn"] })
         assertEquals(setOf("\"$sid\""), sent.map { keys(it.record)["sid"] }.toSet())
     }

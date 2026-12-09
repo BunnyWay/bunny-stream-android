@@ -48,6 +48,8 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 ### Fixed
 
+- A live stream with DVR reported its CMCD stream type as `st=e`. It now sends `st=l`, like any
+  live stream, which is what Bunny's analytics expect.
 - The recording of an ended live stream reported its CMCD content id as `vod-<streamId>`. It now
   sends the stream's own id, under which Bunny serves the recording.
 - A player used without an SDK instance (no `BunnyStreamApi.initialize`) sent Media3's generic

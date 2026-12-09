@@ -5,13 +5,12 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * CMCD `st` (stream type). Mirrors the iOS `CMCDSession.StreamType`: a DVR-enabled live stream is
- * reported as [EVENT], a plain live stream as [LIVE], and a recording/VOD as [VOD].
+ * CMCD `st` (stream type): a live stream is [LIVE] with or without a DVR window, as bunny's
+ * analytics expect (CTA-5004's `e` is not used), and a recording/VOD is [VOD]. Same as iOS.
  */
 internal enum class CmcdStreamType(val code: String) {
     LIVE("l"),
     VOD("v"),
-    EVENT("e"),
 }
 
 /** CMCD `ot` (object type) derived from the request URL. */
