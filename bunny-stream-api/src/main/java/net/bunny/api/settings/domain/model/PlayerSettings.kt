@@ -29,6 +29,11 @@ data class PlayerSettings(
     val widevineSdOnlyForL3: Boolean = false,
     /** Highest rendition (in "p", e.g. 480) a Widevine L3 device may play when [widevineSdOnlyForL3] is on. */
     val maxSoftwareWidevineResolution: Int? = null,
+    /**
+     * Id of the library's pull zone, from the `/play` endpoint; null when it is unknown. The player
+     * sends it with CMCD event-mode beacons, which Bunny's collector files under it.
+     */
+    val pullZoneId: Long? = null,
 ) {
     // "rewind,fast-forward,play-large,captions,current-time,duration,fullscreen,mute,pip,play,progress,settings,volume"
     val subtitlesEnabled = controls.contains("captions")

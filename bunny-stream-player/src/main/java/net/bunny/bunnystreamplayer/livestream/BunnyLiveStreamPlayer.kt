@@ -78,6 +78,7 @@ import net.bunny.bunnystreamplayer.ads.liveAdTagForLoad
 import net.bunny.bunnystreamplayer.ui.BunnyStreamPlayer
 import kotlinx.coroutines.delay
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -134,6 +135,20 @@ public fun BunnyLiveStreamPlayer(
     // source) still report the configured instance's User-Agent, integrator suffix included.
     val mediaUserAgent = bunny?.config?.userAgent
         ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
+    // One CMCD session for as long as this screen shows the stream, as on iOS: waiting, the live
+    // edge, rebuilds after a failure and the recording all report this `sid`.
+    val cmcdSessionId = remember(streamId) { UUID.randomUUID().toString() }
+    // CMCD v2 event mode: a stream that has not started yet is reported as waiting, in the session
+    // the player continues once it plays.
+    CmcdWaitingEffect(
+        streamId = streamId,
+        sessionId = cmcdSessionId,
+        waiting = state.isWaitingForLive(),
+        config = bunny?.config?.cmcd ?: BunnyStreamApi.getInstanceOrNull()?.config?.cmcd,
+        userAgent = mediaUserAgent,
+        pullZoneId = playData?.pullZoneId,
+        libraryId = libraryId,
+    )
     // Bumped after a mid-live playback failure once the VM confirmed the stream is still live —
     // forces the surface to rebuild the player from the live edge even on an unchanged URL.
     val rebuildToken by viewModel.playerRebuildToken.collectAsStateWithLifecycle()
@@ -227,6 +242,7 @@ public fun BunnyLiveStreamPlayer(
                 if (terminalError == null) {
                     BunnyPlayerSurface(
                         libraryId = libraryId,
+                        cmcdSessionId = cmcdSessionId,
                         streamId = streamId,
                         title = "",
                         hlsUrl = s.hlsUrl,
@@ -261,9 +277,13 @@ public fun BunnyLiveStreamPlayer(
                 if (terminalError == null) {
                     BunnyPlayerSurface(
                         libraryId = libraryId,
+                        cmcdSessionId = cmcdSessionId,
                         streamId = "vod-${streamId}",
                         title = "",
                         hlsUrl = s.hlsUrl,
+                        // The recording is served under the stream's own id; "vod-" only keys the
+                        // surface (ads, resume position) apart from the live edge.
+                        contentId = streamId,
                         playData = playData,
                         // The ended stream's recording is a fully seekable VOD — keep the timeline
                         // (dvrEnabled only describes the live time-shift capability).
@@ -617,6 +637,7 @@ private fun BunnyPlayerSurface(
     streamId: String,
     title: String,
     hlsUrl: String,
+    contentId: String = streamId,
     playData: LiveStreamPlayData? = null,
     dvrEnabled: Boolean = false,
     isVodRecording: Boolean = false,
@@ -629,6 +650,7 @@ private fun BunnyPlayerSurface(
     onPlaybackStarted: (() -> Unit)? = null,
     onVideoSizeChanged: ((width: Int, height: Int) -> Unit)? = null,
     onAdPlayingChanged: ((isPlayingAd: Boolean) -> Unit)? = null,
+    cmcdSessionId: String? = null,
 ) {
     // [AndroidView.update] runs on every recomposition, but `playLiveUrl` tears down the engine
     // and rebuilds — calling it on a no-op recompose would interrupt playback. Track the last
@@ -685,6 +707,7 @@ private fun BunnyPlayerSurface(
                 // replays the engine's current isPlaying(), which is false on an idle or errored
                 // player — so a rebuild after a failure can't fake a success the VM would act on.
                 this.onPlayingChanged = onPlayingChanged
+                this.cmcdSessionId = cmcdSessionId
                 // BunnyStreamPlayer queues the play call until it's attached to the window; safe
                 // to invoke from factory.
                 playLiveUrl(
@@ -696,6 +719,7 @@ private fun BunnyPlayerSurface(
                     dvrEnabled = dvrEnabled,
                     isVodRecording = isVodRecording,
                     vastTagUrl = adTagForLoad(),
+                    contentId = contentId,
                 )
                 lastUrlState.value = hlsUrl
                 lastPlayDataState.value = playData
@@ -712,6 +736,7 @@ private fun BunnyPlayerSurface(
             view.onPlaybackError = onPlaybackError?.let { cb -> { message -> cb(message) } }
             view.onPlaybackFailureInfo = onPlaybackFailureInfo?.let { cb -> { info -> cb(info) } }
             view.onPlayingChanged = onPlayingChanged
+            view.cmcdSessionId = cmcdSessionId
 
             if (lastControlsEnabledState.value != controlsEnabled) {
                 view.controlsEnabled = controlsEnabled
@@ -758,6 +783,7 @@ private fun BunnyPlayerSurface(
                 isVodRecording = isVodRecording,
                 startPositionMs = startPositionMs,
                 vastTagUrl = adTagForLoad(),
+                contentId = contentId,
             )
             lastUrlState.value = hlsUrl
             lastPlayDataState.value = playData

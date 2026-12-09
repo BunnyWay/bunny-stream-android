@@ -318,4 +318,5 @@ internal fun VideoPlayDataModel.toDomain(): VideoPlayData = VideoPlayData(
     customCss = customCss,
     exposeVideoMetadata = exposeVideoMetadata ?: false,
     enableCompactControls = enableCompactControls ?: false,
+    pullZoneId = pullZoneId,
 )

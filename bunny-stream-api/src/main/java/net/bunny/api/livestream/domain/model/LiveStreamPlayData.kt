@@ -36,6 +36,8 @@ data class LiveStreamPlayData(
     val zoneTier: Int?,
     val rememberPlayerPosition: Boolean,
     val enableCompactControls: Boolean,
+    /** Id of the library's pull zone, null when the API leaves it out. CMCD beacons carry it. */
+    val pullZoneId: Long? = null,
 ) {
     // Derived from the dashboard `controls` string, named as in PlayerSettings and VideoPlayData
     // so consumers can reuse the same UI logic

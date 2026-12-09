@@ -7,6 +7,7 @@ import net.bunny.android.demo.settings.DualPublishPreferences
 import net.bunny.android.demo.settings.LocalPrefs
 import net.bunny.android.demo.settings.ResumePositionPreferences
 import net.bunny.api.BunnyStreamApi
+import net.bunny.api.BunnyStreamConfig
 import net.bunny.api.StreamApi
 
 @SuppressLint("StaticFieldLeak")
@@ -25,8 +26,20 @@ class Di(val context: Context) {
         // there is nothing to initialise with until the user enters a library. Every screen
         // already checks BunnyStreamApi.isInitialized() before it calls anything.
         if (hasCredentials) {
-            BunnyStreamApi.initialize(context, localPrefs.accessKey.ifBlank { null }, localPrefs.libraryId)
+            initializeSdk(localPrefs.accessKey, localPrefs.libraryId)
         }
+    }
+
+    /** The default SDK instance for this library, with the CMCD settings from the settings screen. */
+    private fun initializeSdk(accessKey: String, libraryId: Long) {
+        BunnyStreamApi.initialize(
+            context,
+            BunnyStreamConfig(
+                accessKey = accessKey.ifBlank { null },
+                libraryId = libraryId,
+                cmcd = localPrefs.cmcdConfig(),
+            ),
+        )
     }
 
     /**
@@ -88,7 +101,7 @@ class Di(val context: Context) {
         activeUpload = null
         activeTrailerUpload = null
         if (hasCredentials) {
-            BunnyStreamApi.initialize(context, accessKey.ifBlank { null }, libraryId)
+            initializeSdk(accessKey, libraryId)
         } else {
             BunnyStreamApi.release()
         }
