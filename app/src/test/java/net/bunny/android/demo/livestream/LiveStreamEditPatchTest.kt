@@ -87,6 +87,20 @@ class LiveStreamEditPatchTest {
     }
 
     @Test
+    fun `a stream without the auto-start flag is not changed by the editor's off switch`() {
+        val running = STORED.copy(status = LiveStreamStatus.RUNNING, autoStartOnIngestDetected = null)
+
+        assertEquals(
+            LiveStreamPatch {},
+            editPatch(running, formOf(running).copy(autoStartOnIngestDetected = false)),
+        )
+        assertEquals(
+            LiveStreamPatch { autoStartOnIngestDetected(true) },
+            editPatch(STORED.copy(autoStartOnIngestDetected = null), formOf(STORED).copy(autoStartOnIngestDetected = true)),
+        )
+    }
+
+    @Test
     fun `times compare as moments`() {
         assertTrue(sameInstant("2026-12-02T16:03:00", "2026-12-02T16:03:00Z"))
         assertTrue(sameInstant("2026-12-02T16:03:00.000Z", "2026-12-02T16:03:00Z"))

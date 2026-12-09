@@ -454,12 +454,13 @@ private fun LiveStreamEditorScreen(
     var recordVod by rememberSaveable(initial) { mutableStateOf(initial?.recordVod ?: false) }
     var channel by rememberSaveable(initial) { mutableStateOf(initial?.streamType == LiveStreamType.CHANNEL) }
     var autoStart by rememberSaveable(initial) { mutableStateOf(initial?.autoStartOnIngestDetected ?: false) }
-    // What the API lets change: the type only before the stream has ever started; the start and
-    // auto-start not while it runs. The end time always (it can be moved or cleared while live).
+    // What the API lets change: the type only before the stream has ever started and while no
+    // encoder is connected (PREVIEW counts as connected); the start and auto-start not while it
+    // runs. The end time always (it can be moved or cleared while live).
     val running = initial?.status == LiveStreamStatus.RUNNING
     val typeLocked = initial != null && (
         initial.startedAt != null ||
-            initial.status !in setOf(LiveStreamStatus.CREATED, LiveStreamStatus.SCHEDULED, LiveStreamStatus.PREVIEW)
+            initial.status !in setOf(LiveStreamStatus.CREATED, LiveStreamStatus.SCHEDULED)
         )
     var enableCountdown by rememberSaveable(initial) { mutableStateOf(initial?.enableCountdown ?: false) }
     var scheduleEnabled by rememberSaveable(initial) {

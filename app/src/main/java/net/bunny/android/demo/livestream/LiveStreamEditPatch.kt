@@ -23,7 +23,8 @@ internal fun editPatch(stored: LiveStream, form: LiveStreamCreateRequest): LiveS
     form.isPublic?.takeIf { it != stored.isPublic }?.let { isPublic(it) }
     form.streamType?.takeIf { it != stored.streamType }?.let { streamType(it) }
     form.recordVod?.takeIf { it != stored.recordVod }?.let { recordVod(it) }
-    form.autoStartOnIngestDetected?.takeIf { it != stored.autoStartOnIngestDetected }
+    // Older streams come back without the flag; the editor shows that as off, so off is no change.
+    form.autoStartOnIngestDetected?.takeIf { it != (stored.autoStartOnIngestDetected ?: false) }
         ?.let { autoStartOnIngestDetected(it) }
     form.dvrEnabled?.takeIf { it != stored.dvrEnabled }?.let { dvrEnabled(it) }
     form.dvrWindowSeconds?.takeIf { it != stored.dvrWindowSeconds }?.let { dvrWindowSeconds(it) }
