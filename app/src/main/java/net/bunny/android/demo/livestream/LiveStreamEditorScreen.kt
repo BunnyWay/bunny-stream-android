@@ -491,7 +491,14 @@ private fun LiveStreamEditorScreen(
     var trailerEnabled by rememberSaveable(initial) {
         mutableStateOf(!initial?.preStreamTrailerVideoId.isNullOrBlank())
     }
-    val trailerVideoId = (trailer as? LiveStreamEditorViewModel.TrailerState.Ready)?.videoId
+    // An upload that is still running or has failed is not a choice yet: like the iOS demo, the
+    // trailer only changes once a new one is ready, so until then the stored one is kept.
+    val trailerVideoId = when (trailer) {
+        is LiveStreamEditorViewModel.TrailerState.Ready -> trailer.videoId
+        is LiveStreamEditorViewModel.TrailerState.Uploading,
+        is LiveStreamEditorViewModel.TrailerState.Failed -> initial?.preStreamTrailerVideoId?.takeIf { it.isNotBlank() }
+        LiveStreamEditorViewModel.TrailerState.None -> null
+    }
 
     val pickTrailer = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
