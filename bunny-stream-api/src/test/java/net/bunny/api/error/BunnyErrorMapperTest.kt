@@ -11,7 +11,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.openapitools.client.infrastructure.ClientError
 import org.openapitools.client.infrastructure.ClientException
+import org.openapitools.client.infrastructure.ServerError
 import org.openapitools.client.infrastructure.ServerException
 
 /**
@@ -153,4 +155,31 @@ class BunnyErrorMapperTest {
         assertEquals(BunnyError.NO_HTTP_STATUS, error.httpStatus)
         assertTrue(error.message.contains("GET /library/1/videos"))
     }
+
+    // region — the server's reason from the generated client's error body
+
+    @Test
+    fun `a generated client error carries the server's reason from its body`() {
+        val body = """{"statusCode":429,"message":"The maximum of 3 concurrent live streams was reached."}"""
+        val error = BunnyErrorMapper.map(
+            ClientException("Client error : 429 Too Many Requests", 429, ClientError<Any>("Too Many Requests", body, 429)),
+        )
+
+        assertEquals(BunnyError.Http(429, "The maximum of 3 concurrent live streams was reached."), error)
+    }
+
+    @Test
+    fun `without a reason in the body the exception message stays, and 404 keeps its wording`() {
+        val html = BunnyErrorMapper.map(
+            ServerException("Server error : 502 Bad Gateway", 502, ServerError<Any>("Bad Gateway", "<html>502</html>", 502)),
+        )
+        val notFound = BunnyErrorMapper.map(
+            ClientException("Client error : 404", 404, ClientError<Any>("Not Found", """{"message":"Stream not found"}""", 404)),
+        )
+
+        assertEquals(BunnyError.Http(502, "Server error : 502 Bad Gateway"), html)
+        assertEquals("Not Found", notFound.message)
+    }
+
+    // endregion
 }

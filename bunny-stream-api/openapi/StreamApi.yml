@@ -2832,6 +2832,21 @@ components:
           type: string
           description: Video ID of the trailer that will be played before the live stream starts
           nullable: true
+        streamType:
+          type: integer
+          description: (0 = Event, 1 = Channel, a 24/7 stream). Kept a plain integer here so the SDK can map values it does not know yet to Event instead of failing to decode.
+          format: int32
+          nullable: true
+        autoStartOnIngestDetected:
+          type: boolean
+          description: Whether the stream goes Running as soon as the encoder sends media, unless a scheduled start is still ahead
+          nullable: true
+        outputs:
+          type: array
+          description: The outputs (up to 4) the incoming stream is forwarded to. Replaces rtmpOutputs
+          nullable: true
+          items:
+            $ref: '#/components/schemas/RtmpOutput'
         ingestEndpoints:
           $ref: '#/components/schemas/IngestEndpoints'
     LiveStreamStatus:
@@ -3043,6 +3058,21 @@ components:
           type: string
           description: Video ID of the trailer that will be played before the live stream starts
           nullable: true
+        streamType:
+          type: integer
+          description: (0 = Event, 1 = Channel, a 24/7 stream). Defaults to the library's default stream type
+          format: int32
+          nullable: true
+        autoStartOnIngestDetected:
+          type: boolean
+          description: Whether the stream goes Running as soon as the encoder sends media. Defaults from the library
+          nullable: true
+        outputs:
+          type: array
+          description: The outputs (up to 4) the incoming stream is forwarded to. Replaces rtmpOutputs
+          nullable: true
+          items:
+            $ref: '#/components/schemas/RtmpOutput'
     UpdateLiveStreamModel:
       type: object
       additionalProperties: false

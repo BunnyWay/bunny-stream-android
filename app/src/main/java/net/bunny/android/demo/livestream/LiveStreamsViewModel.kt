@@ -16,6 +16,7 @@ import net.bunny.android.demo.livestream.model.LiveStreamUiModel
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
+import net.bunny.api.livestream.domain.model.LiveStreamPatch
 
 /**
  * Drives the live streams management screen. Provides load + CRUD intents that call through to
@@ -100,17 +101,17 @@ class LiveStreamsViewModel : ViewModel() {
         }
     }
 
-    fun updateStream(streamId: String, request: LiveStreamCreateRequest) {
-        Log.d(TAG, "updateStream id=$streamId title=${request.title}")
+    fun updateStream(streamId: String, patch: LiveStreamPatch) {
+        Log.d(TAG, "updateStream id=$streamId patch=$patch")
         viewModelScope.launch {
-            repository.updateLiveStream(libraryId, streamId, request).fold(
+            repository.updateLiveStream(libraryId, streamId, patch).fold(
                 onErr = { error ->
                     Log.w(TAG, "Failed to update live stream: ${error.message}")
                     mutableErrorState.emit(Error(error.message))
                 },
                 onOk = {
-                    // The API doesn't echo the updated entity back, so re-fetch the row to refresh
-                    // anything the server may have changed (e.g. derived status).
+                    // Re-fetch the row to refresh anything the server derived (e.g. the status
+                    // after the scheduled start was removed).
                     refreshSingle(streamId)
                 }
             )

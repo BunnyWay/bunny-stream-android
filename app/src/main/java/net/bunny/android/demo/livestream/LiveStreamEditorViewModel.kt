@@ -227,13 +227,21 @@ class LiveStreamEditorViewModel : ViewModel() {
                     },
                 )
             } else {
-                repository.updateLiveStream(libraryId, streamId, request).fold(
+                // Only what the form changed, with emptied fields removed (see editPatch).
+                val stored = uiState.value.stream
+                if (stored == null) {
+                    mutableUiState.update { it.copy(saving = false, error = "The stream has not loaded yet") }
+                    return@launch
+                }
+                val patch = editPatch(stored, request)
+                Log.d(TAG, "update patch=$patch")
+                repository.updateLiveStream(libraryId, streamId, patch).fold(
                     onErr = { error ->
                         Log.w(TAG, "update failed: ${error.message}")
                         mutableUiState.update { it.copy(saving = false, error = error.message) }
                     },
-                    onOk = {
-                        Log.d(TAG, "update ok")
+                    onOk = { updated ->
+                        Log.d(TAG, "update ok — status=${updated.status} end=${updated.scheduledEndTime}")
                         App.di.dualPublishPreferences.setDualPublish(streamId, dualPublish)
                         val thumbError = thumbnail?.let { applyThumbnail(streamId, it) }
                         mutableUiState.update {

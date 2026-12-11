@@ -16,6 +16,9 @@
 | **enableCountdown** | **kotlin.Boolean** | Determines if countdown should be shown in player before the stream start, if it was scheduled |  [optional] |
 | **rtmpOutputs** | [**kotlin.collections.List&lt;RtmpOutput&gt;**](RtmpOutput.md) | A list of up to 4 RTMP outputs that the incoming stream will be forwarded to |  [optional] |
 | **preStreamTrailerVideoId** | **kotlin.String** | Video ID of the trailer that will be played before the live stream starts |  [optional] |
+| **streamType** | **kotlin.Int** | (0 &#x3D; Event, 1 &#x3D; Channel, a 24/7 stream). Defaults to the library&#39;s default stream type |  [optional] |
+| **autoStartOnIngestDetected** | **kotlin.Boolean** | Whether the stream goes Running as soon as the encoder sends media. Defaults from the library |  [optional] |
+| **outputs** | [**kotlin.collections.List&lt;RtmpOutput&gt;**](RtmpOutput.md) | The outputs (up to 4) the incoming stream is forwarded to. Replaces rtmpOutputs |  [optional] |
 
 
 

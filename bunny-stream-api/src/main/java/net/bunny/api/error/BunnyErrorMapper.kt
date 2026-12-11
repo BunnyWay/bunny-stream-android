@@ -7,7 +7,10 @@ import net.bunny.api.error.BunnyError.Companion.HTTP_FORBIDDEN
 import net.bunny.api.error.BunnyError.Companion.HTTP_NOT_FOUND
 import net.bunny.api.error.BunnyError.Companion.HTTP_UNAUTHORIZED
 import net.bunny.api.http.MissingAccessKeyException
+import net.bunny.api.http.serverErrorMessage
+import org.openapitools.client.infrastructure.ClientError
 import org.openapitools.client.infrastructure.ClientException
+import org.openapitools.client.infrastructure.ServerError
 import org.openapitools.client.infrastructure.ServerException
 
 /**
@@ -16,7 +19,8 @@ import org.openapitools.client.infrastructure.ServerException
  * Inputs, in matching order:
  *
  *  * generated-client [ClientException]/[ServerException] — carry the HTTP status code; routed
- *    by [fromHttpStatus]. The repositories' manual OkHttp calls throw the same exception types
+ *    by [fromHttpStatus], with the server's reason from the response body as the message when
+ *    it has one (see [serverErrorMessage]). The repositories' manual OkHttp calls throw the same exception types
  *    on non-success responses, so they need no extra case here.
  *  * [MissingAccessKeyException] — a playback-only instance refused a management call before it
  *    reached the network: [BunnyError.InvalidState], terminal. It is an [IOException] for the
@@ -38,8 +42,14 @@ internal object BunnyErrorMapper {
 
     /** Maps [throwable] to the matching [BunnyError]; total — never throws. */
     public fun map(throwable: Throwable): BunnyError = when (throwable) {
-        is ClientException -> fromHttpStatus(throwable.statusCode, throwable.message)
-        is ServerException -> fromHttpStatus(throwable.statusCode, throwable.message)
+        is ClientException -> fromHttpStatus(
+            throwable.statusCode,
+            serverReason((throwable.response as? ClientError<*>)?.body) ?: throwable.message,
+        )
+        is ServerException -> fromHttpStatus(
+            throwable.statusCode,
+            serverReason((throwable.response as? ServerError<*>)?.body) ?: throwable.message,
+        )
         is MissingAccessKeyException -> BunnyError.InvalidState(
             message = throwable.message.orEmpty(),
             isTerminal = true,
@@ -95,6 +105,13 @@ internal object BunnyErrorMapper {
         HTTP_NOT_FOUND -> "Not Found"
         else -> fallback ?: "Error: $statusCode"
     }
+
+    /**
+     * The reason the server gave in a generated client's error body (the raw response text), such
+     * as "The maximum of 3 concurrent live streams was reached…". Null when the body has none, so
+     * the exception's own "Client error : 429 Too Many Requests" is used as before.
+     */
+    private fun serverReason(body: Any?): String? = (body as? String)?.let(::serverErrorMessage)
 
     private val VALID_HTTP_STATUS_RANGE = 100..599
 }

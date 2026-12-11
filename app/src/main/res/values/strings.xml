@@ -220,6 +220,14 @@
     <string name="live_label_description">Description</string>
     <string name="live_label_video_on_demand">Video on demand</string>
     <string name="live_subtitle_video_on_demand">Store the stream in your library as VOD when it ends</string>
+    <string name="live_subtitle_video_on_demand_channel">A 24/7 channel is not recorded</string>
+    <string name="live_label_channel">24/7 channel</string>
+    <string name="live_subtitle_channel">No time limit, no VOD recording, no 12-hour cap on the schedule</string>
+    <string name="live_subtitle_channel_locked">The type can\'t change once an encoder is connected or the stream has started</string>
+    <string name="live_label_auto_start">Start when the encoder connects</string>
+    <string name="live_subtitle_auto_start">Go live as soon as video arrives, unless a scheduled start is still ahead</string>
+    <string name="live_hint_scheduled_end_event">The stream stops by itself at this time. With a start set, an event may last at most 12 hours.</string>
+    <string name="live_hint_scheduled_end_channel">The stream stops by itself at this time.</string>
     <string name="live_section_schedule">Schedule</string>
     <string name="live_label_schedule_start">Schedule start date and time</string>
     <string name="live_subtitle_schedule_start">Select when you want to go live</string>
