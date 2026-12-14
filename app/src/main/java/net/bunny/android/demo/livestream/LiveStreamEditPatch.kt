@@ -15,10 +15,20 @@ import java.time.ZoneOffset
  * time, the scheduled start, the trailer, the outputs). Leaving unchanged fields out matters: while
  * a stream is running the API refuses a change to anything but the title, description and end
  * time, so resending, say, the stored start would fail the whole save.
+ *
+ * When the stream is [running] only those three are sent at all. The form locks the rest then, but
+ * the stream may have gone live after the user changed something else.
  */
-internal fun editPatch(stored: LiveStream, form: LiveStreamCreateRequest): LiveStreamPatch = LiveStreamPatch {
-    form.title?.takeIf { it != stored.title }?.let { title(it) }
-    if (form.description != stored.description.nullIfBlank()) description(form.description)
+internal fun editPatch(stored: LiveStream, form: LiveStreamCreateRequest, running: Boolean = false): LiveStreamPatch =
+    LiveStreamPatch {
+        form.title?.takeIf { it != stored.title }?.let { title(it) }
+        if (form.description != stored.description.nullIfBlank()) description(form.description)
+        if (!sameInstant(form.scheduledEndTime, stored.scheduledEndTime)) scheduledEndTime(form.scheduledEndTime)
+        if (!running) notWhileRunning(stored, form)
+    }
+
+/** The fields the API only lets change while the stream is not running. */
+private fun LiveStreamPatch.Builder.notWhileRunning(stored: LiveStream, form: LiveStreamCreateRequest) {
     if (form.collectionId != stored.collectionId.nullIfBlank()) collectionId(form.collectionId)
     form.isPublic?.takeIf { it != stored.isPublic }?.let { isPublic(it) }
     form.streamType?.takeIf { it != stored.streamType }?.let { streamType(it) }
@@ -29,7 +39,6 @@ internal fun editPatch(stored: LiveStream, form: LiveStreamCreateRequest): LiveS
     form.dvrEnabled?.takeIf { it != stored.dvrEnabled }?.let { dvrEnabled(it) }
     form.dvrWindowSeconds?.takeIf { it != stored.dvrWindowSeconds }?.let { dvrWindowSeconds(it) }
     if (!sameInstant(form.scheduledStartTime, stored.scheduledStartTime)) scheduledStartTime(form.scheduledStartTime)
-    if (!sameInstant(form.scheduledEndTime, stored.scheduledEndTime)) scheduledEndTime(form.scheduledEndTime)
     // Removing the start turns the countdown off on the server; sending it with the removal is refused.
     if (form.scheduledStartTime != null) {
         form.enableCountdown?.takeIf { it != (stored.enableCountdown ?: false) }?.let { enableCountdown(it) }

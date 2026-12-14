@@ -44,6 +44,36 @@ class LiveStreamEditPatchTest {
     }
 
     @Test
+    fun `a running stream only sends the title, description and end time`() {
+        val running = STORED.copy(status = LiveStreamStatus.RUNNING, description = "about")
+
+        val patch = editPatch(
+            running,
+            formOf(running).copy(
+                title = "New title",
+                description = null,
+                scheduledEndTime = "2026-12-05T21:30:00Z",
+                // Changed before the stream went live; the API would refuse them now.
+                isPublic = false,
+                dvrEnabled = true,
+                recordVod = true,
+                preStreamTrailerVideoId = "trailer",
+                rtmpOutputs = listOf(RtmpOutput("rtmp://out.example/live", "key")),
+            ),
+            running = true,
+        )
+
+        assertEquals(
+            LiveStreamPatch {
+                title("New title")
+                description(null)
+                scheduledEndTime("2026-12-05T21:30:00Z")
+            },
+            patch,
+        )
+    }
+
+    @Test
     fun `emptied fields are removed, and removing the start leaves the countdown to the server`() {
         val stored = STORED.copy(
             description = "about",
