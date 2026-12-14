@@ -18,7 +18,6 @@ import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamThumbnail
-import net.bunny.api.model.LiveStreamStatus
 import net.bunny.api.upload.model.UploadEvent
 
 /**
@@ -89,6 +88,11 @@ class LiveStreamEditorViewModel : ViewModel() {
          * the API only takes a new title, description or end time, so the form locks the rest.
          */
         val latest: LiveStream? = null,
+        /**
+         * Whether an encoder publishes to the stream, from its ingest status; null until read. The
+         * API fixes the type, DVR, recording and outputs then, even before the stream has started.
+         */
+        val encoderConnected: Boolean? = null,
         val loading: Boolean = false,
         val saving: Boolean = false,
         /** Set after a successful *update* — the editor pops back. */
@@ -148,8 +152,18 @@ class LiveStreamEditorViewModel : ViewModel() {
         }
     }
 
-    /** Re-reads the edited stream every few seconds, so the form sees it going live. */
+    /**
+     * Re-reads the edited stream and its ingest every few seconds, so the form sees an encoder
+     * connecting and the stream going live. Two loops, so a slow ingest read never holds up the
+     * stream re-read.
+     */
     private fun watchStatus(streamId: String) {
+        viewModelScope.launch {
+            while (isActive) {
+                readEncoder(streamId)
+                delay(STATUS_REFRESH_MS)
+            }
+        }
         viewModelScope.launch {
             while (isActive) {
                 delay(STATUS_REFRESH_MS)
@@ -164,6 +178,18 @@ class LiveStreamEditorViewModel : ViewModel() {
                 )
             }
         }
+    }
+
+    /** Reads whether an encoder publishes to [streamId]; on a failed read the last answer stays. */
+    private suspend fun readEncoder(streamId: String) {
+        repository.getLiveStreamStatus(libraryId, streamId).fold(
+            onErr = { error -> Log.w(TAG, "ingest status failed: ${error.message}") },
+            onOk = { ingest ->
+                val connected = ingest.primaryLive || ingest.backupLive
+                if (connected != uiState.value.encoderConnected) Log.d(TAG, "encoder connected=$connected")
+                mutableUiState.update { it.copy(encoderConnected = connected) }
+            },
+        )
     }
 
     /**
@@ -263,8 +289,8 @@ class LiveStreamEditorViewModel : ViewModel() {
                     mutableUiState.update { it.copy(saving = false, error = "The stream has not loaded yet") }
                     return@launch
                 }
-                val running = (uiState.value.latest ?: stored).status == LiveStreamStatus.RUNNING
-                val patch = editPatch(stored, request, running)
+                val lock = editLock(uiState.value.latest ?: stored, uiState.value.encoderConnected)
+                val patch = editPatch(stored, request, lock)
                 Log.d(TAG, "update patch=$patch")
                 repository.updateLiveStream(libraryId, streamId, patch).fold(
                     onErr = { error ->

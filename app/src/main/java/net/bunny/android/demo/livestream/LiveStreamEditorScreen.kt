@@ -192,6 +192,7 @@ fun LiveStreamEditorRoute(
             saving = uiState.saving,
             initial = uiState.stream,
             latest = uiState.latest,
+            encoderConnected = uiState.encoderConnected,
             trailer = uiState.trailer,
             onUploadTrailer = viewModel::uploadTrailer,
             onDeleteTrailer = viewModel::deleteTrailer,
@@ -432,6 +433,8 @@ private fun LiveStreamEditorScreen(
     initial: LiveStream?,
     /** The stream as last re-read; it may have gone live since [initial] was loaded. */
     latest: LiveStream?,
+    /** Whether an encoder publishes to the stream; null until its ingest status has been read. */
+    encoderConnected: Boolean?,
     trailer: LiveStreamEditorViewModel.TrailerState,
     onUploadTrailer: (Uri) -> Unit,
     onDeleteTrailer: () -> Unit,
@@ -457,13 +460,16 @@ private fun LiveStreamEditorScreen(
     var recordVod by rememberSaveable(initial) { mutableStateOf(initial?.recordVod ?: false) }
     var channel by rememberSaveable(initial) { mutableStateOf(initial?.streamType == LiveStreamType.CHANNEL) }
     var autoStart by rememberSaveable(initial) { mutableStateOf(initial?.autoStartOnIngestDetected ?: false) }
-    // What the API lets change: the type only before the stream has ever started and while no
-    // encoder is connected (PREVIEW counts as connected). While it runs, only the title, the
-    // description and the end time (which can be moved or cleared while live). Judged on the
-    // latest read, since the stream can go live while the editor is open.
+    // What the API lets change: the type only before the stream has ever started. Once an encoder
+    // is connected, the type, DVR, recording and outputs are fixed, even before the stream starts.
+    // While it runs, only the title, the description and the end time (which can be moved or
+    // cleared while live). Judged on the latest reads, since an encoder can connect and the stream
+    // can go live while the editor is open.
     val current = latest ?: initial
-    val running = current?.status == LiveStreamStatus.RUNNING
-    val typeLocked = current != null && (
+    val lock = editLock(current, encoderConnected)
+    val running = lock == EditLock.RUNNING
+    val encoderLocked = lock != EditLock.NONE
+    val typeLocked = encoderLocked || current != null && (
         current.startedAt != null ||
             current.status !in setOf(LiveStreamStatus.CREATED, LiveStreamStatus.SCHEDULED)
         )
@@ -556,7 +562,8 @@ private fun LiveStreamEditorScreen(
     )
 
     val dvrWindowSeconds = parseHms(dvrWindow)
-    val dvrWindowError = dvrEnabled && dvrWindowSeconds == null
+    // A locked DVR is not sent, so a missing window must not block saving the fields that can change.
+    val dvrWindowError = !encoderLocked && dvrEnabled && dvrWindowSeconds == null
     val canSubmit = title.isNotBlank() && !dvrWindowError && !saving && !loading
 
     Scaffold(
@@ -627,9 +634,11 @@ private fun LiveStreamEditorScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                if (running) {
+                if (encoderLocked) {
                     Text(
-                        text = stringResource(R.string.live_note_running_locked),
+                        text = stringResource(
+                            if (running) R.string.live_note_running_locked else R.string.live_note_encoder_locked,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 8.dp),
@@ -654,7 +663,7 @@ private fun LiveStreamEditorScreen(
                         if (channel) R.string.live_subtitle_video_on_demand_channel else R.string.live_subtitle_video_on_demand,
                     ),
                     checked = recordVod && !channel,
-                    enabled = !channel && !running,
+                    enabled = !channel && !encoderLocked,
                 ) { recordVod = it }
                 SwitchRow(
                     label = stringResource(R.string.live_label_auto_start),
@@ -722,14 +731,14 @@ private fun LiveStreamEditorScreen(
                     label = stringResource(R.string.live_label_dvr),
                     subtitle = stringResource(R.string.live_subtitle_dvr),
                     checked = dvrEnabled,
-                    enabled = !running,
+                    enabled = !encoderLocked,
                 ) { dvrEnabled = it }
                 if (dvrEnabled) {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = dvrWindow,
                         onValueChange = { dvrWindow = it },
-                        enabled = !running,
+                        enabled = !encoderLocked,
                         label = { Text(stringResource(R.string.live_label_dvr_timeframe)) },
                         placeholder = { Text(stringResource(R.string.live_placeholder_dvr_timeframe)) },
                         singleLine = true,
@@ -873,7 +882,7 @@ private fun LiveStreamEditorScreen(
                     OutlinedTextField(
                         value = output.url,
                         onValueChange = { rtmpOutputs[index] = output.copy(url = it) },
-                        enabled = !running,
+                        enabled = !encoderLocked,
                         label = { Text(stringResource(R.string.live_label_stream_url)) },
                         placeholder = { Text(stringResource(R.string.live_placeholder_rtmp_url)) },
                         singleLine = true,
@@ -883,7 +892,7 @@ private fun LiveStreamEditorScreen(
                     OutlinedTextField(
                         value = output.key,
                         onValueChange = { rtmpOutputs[index] = output.copy(key = it) },
-                        enabled = !running,
+                        enabled = !encoderLocked,
                         label = { Text(stringResource(R.string.live_label_rtmp_stream_key)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -892,7 +901,7 @@ private fun LiveStreamEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
-                        TextButton(onClick = { rtmpOutputs.removeAt(index) }, enabled = !running) {
+                        TextButton(onClick = { rtmpOutputs.removeAt(index) }, enabled = !encoderLocked) {
                             Text(stringResource(R.string.button_remove))
                         }
                     }
@@ -902,7 +911,7 @@ private fun LiveStreamEditorScreen(
                 if (rtmpOutputs.size < MAX_LIVE_OUTPUTS) {
                     OutlinedButton(
                         onClick = { rtmpOutputs.add(RtmpOutputDraft("", "")) },
-                        enabled = !running,
+                        enabled = !encoderLocked,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.live_button_add_live_output))

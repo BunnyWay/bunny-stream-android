@@ -224,6 +224,7 @@
     <string name="live_label_channel">24/7 channel</string>
     <string name="live_subtitle_channel">No time limit, no VOD recording, no 12-hour cap on the schedule</string>
     <string name="live_note_running_locked">The stream is live: only the title, description and end time can change now</string>
+    <string name="live_note_encoder_locked">An encoder is connected or the stream is in preview: the type, DVR, recording and outputs can\'t change now</string>
     <string name="live_subtitle_channel_locked">The type can\'t change once an encoder is connected or the stream has started</string>
     <string name="live_label_auto_start">Start when the encoder connects</string>
     <string name="live_subtitle_auto_start">Go live as soon as video arrives, unless a scheduled start is still ahead</string>

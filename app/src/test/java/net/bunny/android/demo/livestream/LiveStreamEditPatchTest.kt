@@ -60,7 +60,7 @@ class LiveStreamEditPatchTest {
                 preStreamTrailerVideoId = "trailer",
                 rtmpOutputs = listOf(RtmpOutput("rtmp://out.example/live", "key")),
             ),
-            running = true,
+            lock = EditLock.RUNNING,
         )
 
         assertEquals(
@@ -71,6 +71,52 @@ class LiveStreamEditPatchTest {
             },
             patch,
         )
+    }
+
+    @Test
+    fun `with an encoder connected the type, DVR, recording and outputs are left out`() {
+        val preview = STORED.copy(status = LiveStreamStatus.PREVIEW)
+
+        val patch = editPatch(
+            preview,
+            formOf(preview).copy(
+                title = "New title",
+                isPublic = false,
+                autoStartOnIngestDetected = true,
+                preStreamTrailerVideoId = "trailer",
+                // Changed before the encoder connected; the API would refuse them now.
+                streamType = LiveStreamType.CHANNEL,
+                recordVod = true,
+                dvrEnabled = true,
+                dvrWindowSeconds = 600,
+                rtmpOutputs = listOf(RtmpOutput("rtmp://out.example/live", "key")),
+            ),
+            lock = EditLock.ENCODER_CONNECTED,
+        )
+
+        assertEquals(
+            LiveStreamPatch {
+                title("New title")
+                isPublic(false)
+                autoStartOnIngestDetected(true)
+                preStreamTrailerVideoId("trailer")
+            },
+            patch,
+        )
+    }
+
+    @Test
+    fun `a preview stream always counts as connected, and the ingest adds an early encoder`() {
+        val preview = STORED.copy(status = LiveStreamStatus.PREVIEW)
+
+        assertEquals(EditLock.RUNNING, editLock(STORED.copy(status = LiveStreamStatus.RUNNING), encoderConnected = true))
+        assertEquals(EditLock.ENCODER_CONNECTED, editLock(preview, encoderConnected = null))
+        // The ingest status can lag behind, so it never unlocks a preview stream.
+        assertEquals(EditLock.ENCODER_CONNECTED, editLock(preview, encoderConnected = false))
+        // A scheduled stream keeps its status while an encoder publishes early.
+        assertEquals(EditLock.ENCODER_CONNECTED, editLock(STORED, encoderConnected = true))
+        assertEquals(EditLock.NONE, editLock(STORED, encoderConnected = null))
+        assertEquals(EditLock.NONE, editLock(null, encoderConnected = null))
     }
 
     @Test
