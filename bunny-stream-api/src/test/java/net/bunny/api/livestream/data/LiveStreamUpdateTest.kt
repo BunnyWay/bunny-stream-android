@@ -125,7 +125,8 @@ class LiveStreamUpdateTest {
             ),
         )
 
-        val result = repo.updateLiveStream(LIBRARY_ID, STREAM_ID, LiveStreamPatch { streamType(LiveStreamType.CHANNEL) })
+        val patch = LiveStreamPatch { streamType(LiveStreamType.CHANNEL) }
+        val result = repo.updateLiveStream(LIBRARY_ID, STREAM_ID, patch)
 
         assertEquals(
             BunnyError.Http(400, "StreamType can only be changed before the live stream has started"),
@@ -157,7 +158,8 @@ class LiveStreamUpdateTest {
     fun `a server error stays transient`() = runTest {
         server.enqueue(MockResponse().setResponseCode(503).setBody("<html>busy</html>"))
 
-        val error = (repo.updateLiveStream(LIBRARY_ID, STREAM_ID, LiveStreamPatch { title("x") }) as BunnyResult.Err).error
+        val result = repo.updateLiveStream(LIBRARY_ID, STREAM_ID, LiveStreamPatch { title("x") })
+        val error = (result as BunnyResult.Err).error
 
         assertEquals(503, error.httpStatus)
         assertEquals("Failed to update live stream", error.message)

@@ -162,7 +162,11 @@ class BunnyErrorMapperTest {
     fun `a generated client error carries the server's reason from its body`() {
         val body = """{"statusCode":429,"message":"The maximum of 3 concurrent live streams was reached."}"""
         val error = BunnyErrorMapper.map(
-            ClientException("Client error : 429 Too Many Requests", 429, ClientError<Any>("Too Many Requests", body, 429)),
+            ClientException(
+                "Client error : 429 Too Many Requests",
+                429,
+                ClientError<Any>("Too Many Requests", body, 429),
+            ),
         )
 
         assertEquals(BunnyError.Http(429, "The maximum of 3 concurrent live streams was reached."), error)
@@ -171,10 +175,18 @@ class BunnyErrorMapperTest {
     @Test
     fun `without a reason in the body the exception message stays, and 404 keeps its wording`() {
         val html = BunnyErrorMapper.map(
-            ServerException("Server error : 502 Bad Gateway", 502, ServerError<Any>("Bad Gateway", "<html>502</html>", 502)),
+            ServerException(
+                "Server error : 502 Bad Gateway",
+                502,
+                ServerError<Any>("Bad Gateway", "<html>502</html>", 502),
+            ),
         )
         val notFound = BunnyErrorMapper.map(
-            ClientException("Client error : 404", 404, ClientError<Any>("Not Found", """{"message":"Stream not found"}""", 404)),
+            ClientException(
+                "Client error : 404",
+                404,
+                ClientError<Any>("Not Found", """{"message":"Stream not found"}""", 404),
+            ),
         )
 
         assertEquals(BunnyError.Http(502, "Server error : 502 Bad Gateway"), html)

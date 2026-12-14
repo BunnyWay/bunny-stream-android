@@ -111,7 +111,9 @@ internal fun serverErrorMessage(body: String): String? {
     }
     if (reasons.isNotEmpty()) return reasons.joinToString("; ")
     return listOf("message", "Message", "title")
-        .firstNotNullOfOrNull { key -> obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } }
+        .firstNotNullOfOrNull { key ->
+            obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+        }
 }
 
 private fun MutableList<String>.addStrings(element: JsonElement) {

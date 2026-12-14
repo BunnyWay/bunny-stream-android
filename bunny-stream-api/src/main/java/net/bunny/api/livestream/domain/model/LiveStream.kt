@@ -48,7 +48,8 @@ data class LiveStream(
     val streamType: LiveStreamType = LiveStreamType.EVENT,
     /**
      * Whether the stream goes `RUNNING` as soon as the encoder sends media (unless a scheduled
-     * start is still ahead), instead of waiting for [net.bunny.api.livestream.domain.LiveStreamRepository.startLiveStream].
+     * start is still ahead), instead of waiting for
+     * [net.bunny.api.livestream.domain.LiveStreamRepository.startLiveStream].
      * Null when the response did not carry it.
      */
     val autoStartOnIngestDetected: Boolean? = null,
