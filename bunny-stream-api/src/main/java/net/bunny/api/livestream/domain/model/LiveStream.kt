@@ -23,6 +23,10 @@ data class LiveStream(
     val startedAt: String?,
     val endedAt: String?,
     val durationSeconds: Int?,
+    /**
+     * The secret the encoder publishes with. Empty for a stream auto-created by publishing with
+     * the library's stream key: such a stream is published with that key and has none of its own.
+     */
     val streamKey: String?,
     val playbackUrlHls: String?,
     val dvrEnabled: Boolean,
@@ -53,6 +57,11 @@ data class LiveStream(
      * Null when the response did not carry it.
      */
     val autoStartOnIngestDetected: Boolean? = null,
+    /**
+     * Where to publish, per protocol (RTMP, RTMPS and SRT). [primaryIngestUrl] and
+     * [backupIngestUrl] are its RTMP pair. Null when the response did not carry it.
+     */
+    val ingestEndpoints: LiveIngestEndpoints? = null,
 ) {
     /** Like the generated one, but with [streamKey] hidden, so logging a stream never leaks its key. */
     override fun toString(): String =
@@ -69,7 +78,7 @@ data class LiveStream(
             "enableCountdown=$enableCountdown, rtmpOutputs=$rtmpOutputs, " +
             "preStreamTrailerVideoId=$preStreamTrailerVideoId, primaryIngestUrl=$primaryIngestUrl, " +
             "backupIngestUrl=$backupIngestUrl, streamType=$streamType, " +
-            "autoStartOnIngestDetected=$autoStartOnIngestDetected)"
+            "autoStartOnIngestDetected=$autoStartOnIngestDetected, ingestEndpoints=$ingestEndpoints)"
 }
 
 /**

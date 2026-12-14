@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.setMain
 import net.bunny.api.error.BunnyError
 import net.bunny.api.error.BunnyResult
 import net.bunny.api.livestream.domain.LiveStreamRepository
+import net.bunny.api.livestream.domain.model.LiveIngestEndpoints
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamList
@@ -1418,6 +1419,14 @@ class BunnyLiveStreamPlayerViewModelTest {
         override suspend fun stopLiveStream(
             libraryId: Long, streamId: String,
         ): BunnyResult<LiveStream> = error("not implemented for test")
+
+        override suspend fun regenerateStreamKey(
+            libraryId: Long, streamId: String,
+        ): BunnyResult<LiveStream> = error("not implemented for test")
+
+        override suspend fun getLiveIngestEndpoints(
+            libraryId: Long, liveStreamId: String?,
+        ): BunnyResult<LiveIngestEndpoints> = error("not implemented for test")
 
         override suspend fun setLiveStreamThumbnail(
             libraryId: Long, streamId: String, thumbnailUrl: String,

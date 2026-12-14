@@ -18,7 +18,7 @@
 | **startedAt** | **kotlin.String** | The date and time when the live stream publishing started |  [optional] |
 | **endedAt** | **kotlin.String** | The date and time when the live stream publishing ended |  [optional] |
 | **durationSeconds** | **kotlin.Int** | The duration of the live stream in seconds |  [optional] |
-| **streamKey** | **kotlin.String** | The stream key required for publishing the live stream |  [optional] |
+| **streamKey** | **kotlin.String** | The secret key required to authenticate publishing to this stream. Treat as a credential; can be rotated via the regenerate-key endpoint, which immediately invalidates the old value and interrupts an active publisher. Empty for a stream auto-created by publishing with the library&#39;s auto-create stream key, which is published with that key. |  [optional] |
 | **playbackUrlHls** | **kotlin.String** | The HLS playback URL of the live stream |  [optional] |
 | **dvrEnabled** | **kotlin.Boolean** | Determines if DVR is enabled for the live stream |  [optional] |
 | **dvrWindowSeconds** | **kotlin.Int** | The DVR window size in seconds, required when DvrEnabled is true |  [optional] |

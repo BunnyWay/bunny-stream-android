@@ -854,7 +854,7 @@ paths:
       tags:
       - Manage Live Streams
       summary: Regenerate stream key
-      description: Regenerates the stream key for the live stream. This operation is not allowed for streams that ended.
+      description: Regenerates the stream key for the live stream. This operation is not allowed for streams that ended, or for a stream auto-created by publishing with the library's auto-create stream key. If the stream is currently live, the active publishers (primary and backup) are disconnected within a few seconds and the previous key stops working. The stream is not ended; publish with the new key within the reconnect window to resume the same live stream, recording and DVR window.
       operationId: LiveStream_RegenerateStreamKey
       parameters:
       - name: libraryId
@@ -1140,6 +1140,47 @@ paths:
           description: The requested live stream was not found
         '401':
           description: The request authentication failed
+        '500':
+          description: Internal Server Error
+      security:
+      - AccessKey: []
+  /library/{libraryId}/live/ingest-endpoints:
+    get:
+      tags:
+      - Manage Live Streams
+      summary: Get ingest endpoints
+      description: Returns the RTMP, RTMPS and SRT ingest endpoints for publishing to the live stream given by liveStreamId, or, without liveStreamId, with the library's auto-create stream key. Append the stream key to the RTMP and RTMPS URLs; the SRT URLs already carry it. The auto-create endpoints are returned whether or not auto-create is turned on, and need the full API key.
+      operationId: LiveStream_GetIngestEndpoints
+      parameters:
+      - name: libraryId
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+        x-position: 1
+      - name: liveStreamId
+        in: query
+        description: The unique ID of the live stream. Leave it out for the library's auto-create stream key.
+        schema:
+          type: string
+          nullable: true
+        x-position: 2
+      responses:
+        '200':
+          description: The ingest endpoints for the live stream, or for the library's auto-create stream key
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestEndpoints'
+        '400':
+          description: Request was invalid
+        '404':
+          description: The requested live stream was not found
+        '401':
+          description: The request authentication failed
+        '403':
+          description: The request authorization failed
         '500':
           description: Internal Server Error
       security:
@@ -2759,8 +2800,7 @@ components:
           nullable: true
         streamKey:
           type: string
-          description: The stream key required for publishing the live stream
-          minLength: 1
+          description: The secret key required to authenticate publishing to this stream. Treat as a credential; can be rotated via the regenerate-key endpoint, which immediately invalidates the old value and interrupts an active publisher. Empty for a stream auto-created by publishing with the library's auto-create stream key, which is published with that key.
         playbackUrlHls:
           type: string
           description: The HLS playback URL of the live stream
@@ -2885,11 +2925,29 @@ components:
     IngestEndpoints:
       type: object
       additionalProperties: false
-      description: RTMP ingest endpoints (primary/backup) used to publish the live stream.
+      description: The ingest endpoints (primary/backup) used to publish the live stream, per protocol.
       nullable: true
       properties:
         rtmp:
           $ref: '#/components/schemas/IngestEndpointsRtmp'
+        rtmps:
+          $ref: '#/components/schemas/IngestEndpointsRtmp'
+        srt:
+          $ref: '#/components/schemas/IngestEndpointsSrt'
+    IngestEndpointsSrt:
+      type: object
+      additionalProperties: false
+      nullable: true
+      description: SRT ingest URLs. Null when SRT ingest is not configured, when the library has no auto-create stream key, or for an auto-created live stream.
+      properties:
+        primaryIngestUrl:
+          type: string
+          description: The full primary SRT ingest URL, including the stream key.
+          nullable: true
+        backupIngestUrl:
+          type: string
+          description: The full backup SRT ingest URL, including the stream key.
+          nullable: true
     IngestEndpointsRtmp:
       type: object
       additionalProperties: false

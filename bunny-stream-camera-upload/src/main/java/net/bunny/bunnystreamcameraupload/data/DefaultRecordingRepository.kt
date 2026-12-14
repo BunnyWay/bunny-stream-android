@@ -136,13 +136,23 @@ internal class DefaultRecordingRepository(
                             ),
                         )
 
-                    streamKey.isNullOrBlank() ->
+                    streamKey == null ->
                         BunnyResult.Err(
                             BunnyError.InvalidState(
                                 message = "Live stream $streamId has no stream key yet, cannot publish",
                                 // The key is issued moments after creation, so this one is worth
                                 // retrying — unlike an ended stream.
                                 isTerminal = false,
+                            ),
+                        )
+
+                    // An empty key marks a stream auto-created by publishing with the library's
+                    // stream key. It has no key of its own, so retrying can never help.
+                    streamKey.isBlank() ->
+                        BunnyResult.Err(
+                            BunnyError.InvalidState(
+                                "Live stream $streamId was created by publishing with the library's " +
+                                    "stream key and has no key of its own: publish with the library's key.",
                             ),
                         )
 

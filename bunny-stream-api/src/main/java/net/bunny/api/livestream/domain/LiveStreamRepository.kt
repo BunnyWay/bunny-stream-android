@@ -2,6 +2,7 @@ package net.bunny.api.livestream.domain
 
 import net.bunny.api.error.BunnyError
 import net.bunny.api.error.BunnyResult
+import net.bunny.api.livestream.domain.model.LiveIngestEndpoints
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamIngestStatus
@@ -161,6 +162,34 @@ interface LiveStreamRepository {
         libraryId: Long,
         streamId: String,
     ): BunnyResult<LiveStream>
+
+    /**
+     * Regenerates the stream's key and returns the stream with the new one. The old key stops
+     * working at once. While the stream is live, its encoders are disconnected within a few
+     * seconds and resume the same stream when they reconnect with the new key.
+     *
+     * Not allowed for an ended stream, nor for one auto-created by publishing with the library's
+     * stream key (its [LiveStream.streamKey] is empty): the API answers 400.
+     */
+    suspend fun regenerateStreamKey(
+        libraryId: Long,
+        streamId: String,
+    ): BunnyResult<LiveStream>
+
+    /**
+     * Fetches the RTMP, RTMPS and SRT ingest endpoints for publishing to [liveStreamId], without
+     * loading the whole stream.
+     *
+     * Without [liveStreamId], returns the endpoints for the library's auto-create stream key: a
+     * persistent key that creates a live stream when an encoder publishes with it. They come back
+     * whether or not auto-create is turned on, and only for the library's full API key. The key
+     * itself is not part of the answer: append it to the RTMP and RTMPS URLs (the SRT URLs carry
+     * it already, and are null when the library has no such key).
+     */
+    suspend fun getLiveIngestEndpoints(
+        libraryId: Long,
+        liveStreamId: String? = null,
+    ): BunnyResult<LiveIngestEndpoints>
 
     /**
      * Sets the live stream thumbnail from a remote image URL.

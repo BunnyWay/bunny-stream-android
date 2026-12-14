@@ -9,6 +9,7 @@ All URIs are relative to *https://video.bunnycdn.com*
 | [**liveStreamDeleteThumbnail**](ManageLiveStreamsApi.md#liveStreamDeleteThumbnail) | **DELETE** /library/{libraryId}/live/{streamId}/thumbnail | Delete Thumbnail |
 | [**liveStreamGetBitrateHistory**](ManageLiveStreamsApi.md#liveStreamGetBitrateHistory) | **GET** /library/{libraryId}/live/{streamId}/bitrate-history |  |
 | [**liveStreamGetByStreamId**](ManageLiveStreamsApi.md#liveStreamGetByStreamId) | **GET** /library/{libraryId}/live/{streamId} | Get live stream by ID |
+| [**liveStreamGetIngestEndpoints**](ManageLiveStreamsApi.md#liveStreamGetIngestEndpoints) | **GET** /library/{libraryId}/live/ingest-endpoints | Get ingest endpoints |
 | [**liveStreamGetLatestBitrate**](ManageLiveStreamsApi.md#liveStreamGetLatestBitrate) | **GET** /library/{libraryId}/live/{streamId}/current-bitrate |  |
 | [**liveStreamGetStreamPlayData**](ManageLiveStreamsApi.md#liveStreamGetStreamPlayData) | **GET** /library/{libraryId}/live/{streamId}/play | Get live stream play data |
 | [**liveStreamGetStreamStatus**](ManageLiveStreamsApi.md#liveStreamGetStreamStatus) | **GET** /library/{libraryId}/live/{streamId}/status | Get live stream status |
@@ -263,6 +264,57 @@ try {
 ### Return type
 
 [**LiveStreamModel**](LiveStreamModel.md)
+
+### Authorization
+
+
+Configure AccessKey:
+    ApiClient.apiKey["AccessKey"] = ""
+    ApiClient.apiKeyPrefix["AccessKey"] = ""
+
+### HTTP request headers
+
+ - **Content-Type**: Not defined
+ - **Accept**: application/json
+
+<a id="liveStreamGetIngestEndpoints"></a>
+# **liveStreamGetIngestEndpoints**
+> IngestEndpoints liveStreamGetIngestEndpoints(libraryId, liveStreamId)
+
+Get ingest endpoints
+
+Returns the RTMP, RTMPS and SRT ingest endpoints for publishing to the live stream given by liveStreamId, or, without liveStreamId, with the library&#39;s auto-create stream key. Append the stream key to the RTMP and RTMPS URLs; the SRT URLs already carry it. The auto-create endpoints are returned whether or not auto-create is turned on, and need the full API key.
+
+### Example
+```kotlin
+// Import classes:
+//import org.openapitools.client.infrastructure.*
+//import org.openapitools.client.models.*
+
+val apiInstance = ManageLiveStreamsApi()
+val libraryId : kotlin.Long = 789 // kotlin.Long | 
+val liveStreamId : kotlin.String = liveStreamId_example // kotlin.String | The unique ID of the live stream. Leave it out for the library's auto-create stream key.
+try {
+    val result : IngestEndpoints = apiInstance.liveStreamGetIngestEndpoints(libraryId, liveStreamId)
+    println(result)
+} catch (e: ClientException) {
+    println("4xx response calling ManageLiveStreamsApi#liveStreamGetIngestEndpoints")
+    e.printStackTrace()
+} catch (e: ServerException) {
+    println("5xx response calling ManageLiveStreamsApi#liveStreamGetIngestEndpoints")
+    e.printStackTrace()
+}
+```
+
+### Parameters
+| **libraryId** | **kotlin.Long**|  | |
+| Name | Type | Description  | Notes |
+| ------------- | ------------- | ------------- | ------------- |
+| **liveStreamId** | **kotlin.String**| The unique ID of the live stream. Leave it out for the library&#39;s auto-create stream key. | [optional] |
+
+### Return type
+
+[**IngestEndpoints**](IngestEndpoints.md)
 
 ### Authorization
 
@@ -545,7 +597,7 @@ Configure AccessKey:
 
 Regenerate stream key
 
-Regenerates the stream key for the live stream. This operation is not allowed for streams that ended.
+Regenerates the stream key for the live stream. This operation is not allowed for streams that ended, or for a stream auto-created by publishing with the library&#39;s auto-create stream key. If the stream is currently live, the active publishers (primary and backup) are disconnected within a few seconds and the previous key stops working. The stream is not ended; publish with the new key within the reconnect window to resume the same live stream, recording and DVR window.
 
 ### Example
 ```kotlin
