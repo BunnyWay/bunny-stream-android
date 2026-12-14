@@ -103,6 +103,18 @@ internal class DefaultStreamHandler(
     /** Set while broadcasting to a Bunny live stream — (libraryId, streamId). */
     private var activeLiveStream: Pair<Long, String>? = null
 
+    /** The ingest host override [startLiveStreaming] was given, reused when re-reading the key. */
+    private var liveIngestOverride: String? = null
+
+    /** Re-reads the live stream's key while an output reconnects (see [refreshLiveIngest]). */
+    private var ingestRefreshJob: Job? = null
+
+    /**
+     * Counts broadcasts started and stopped, so a key read for an earlier broadcast, even of the
+     * same stream, never redirects a later one.
+     */
+    private var broadcastSession = 0
+
     /** Guards against duplicate server-side start calls when an output reconnects. */
     private var liveStartRequested = false
 
@@ -238,11 +250,13 @@ internal class DefaultStreamHandler(
             "onConnectionFailed[$index] ${out.endpoint} attempt=${out.failures} " +
                     "reason=\"$reason\" url=${out.url?.redactSecrets()}"
         )
+        refreshLiveIngest()
         val c = client(index)
         var toastMsg = openGlView.context.getString(R.string.stream_reconnecting)
         val scheduled = when {
-            // Dual mode: each output just keeps reconnecting to its own host (no switching).
-            dualActive -> c.reTry(RETRY_DELAY_MS, reason, null)
+            // Dual mode: each output just keeps reconnecting to its own host (no switching), with
+            // its current URL, which [refreshLiveIngest] may have given a new key.
+            dualActive -> c.reTry(RETRY_DELAY_MS, reason, out.url)
 
             // Single mode: iOS-style policy — up to MAX_SINGLE_RETRIES attempts since the last
             // successful connect, exponential backoff (1,2,4,8,8 s), alternating primary <->
@@ -298,6 +312,52 @@ internal class DefaultStreamHandler(
             stopIngestStatusPolling()
             recordingStateListener?.onStreamConnectionFailed(reason)
         }
+    }
+
+    /**
+     * Re-reads the live stream's key while an output reconnects. A key regenerated during the
+     * broadcast makes the ingest drop the publisher and refuse the old key, but the same stream
+     * continues with the new one: the attempt after this read publishes with it, while the attempt
+     * already scheduled keeps its URL. No-op for VOD recordings, and while a read is in flight.
+     */
+    private fun refreshLiveIngest() {
+        val live = activeLiveStream ?: return
+        if (ingestRefreshJob?.isActive == true) return
+        val override = liveIngestOverride
+        val session = broadcastSession
+        ingestRefreshJob = scope.launch {
+            val ingest = when (val result = streamRepository.prepareLiveBroadcast(live.first, live.second, override)) {
+                is BunnyResult.Ok -> result.value
+                is BunnyResult.Err -> {
+                    Log.w(TAG, "re-reading the stream key failed: ${result.message}")
+                    return@launch
+                }
+            }
+            MainScope().launch { if (session == broadcastSession) applyRefreshedIngest(ingest) }
+        }
+    }
+
+    /** Points the next reconnect attempts at [ingest]. */
+    private fun applyRefreshedIngest(ingest: ResolvedIngest) {
+        if (dualActive) {
+            val primary = outputs[0]
+            val backup = outputs[1]
+            if (primary.url == ingest.primaryUrl && (ingest.backupUrl == null || backup.url == ingest.backupUrl)) return
+            if (primary.active) primary.url = ingest.primaryUrl
+            if (backup.active && ingest.backupUrl != null) backup.url = ingest.backupUrl
+        } else {
+            if (singlePrimaryUrl == ingest.primaryUrl && singleBackupUrl == ingest.backupUrl) return
+            singlePrimaryUrl = ingest.primaryUrl
+            singleBackupUrl = ingest.backupUrl
+        }
+        Log.w(TAG, "the stream key changed — reconnecting with the new one")
+    }
+
+    /** Drops a key read still running for the broadcast that ends here. */
+    private fun newBroadcastSession() {
+        broadcastSession++
+        ingestRefreshJob?.cancel()
+        ingestRefreshJob = null
     }
 
     private fun handleDisconnect(index: Int) {
@@ -467,14 +527,18 @@ internal class DefaultStreamHandler(
     }
 
     override fun startStreaming(libraryId: Long) {
+        newBroadcastSession()
         activeLiveStream = null
+        liveIngestOverride = null
         liveStartRequested = false
         // VOD recording has a single endpoint and no failover.
         startWithEndpoint { streamRepository.prepareRecording(libraryId).map { ResolvedIngest(it) } }
     }
 
     override fun startLiveStreaming(libraryId: Long, streamId: String, ingestEndpoint: String?) {
+        newBroadcastSession()
         activeLiveStream = libraryId to streamId
+        liveIngestOverride = ingestEndpoint
         liveStartRequested = false
         startWithEndpoint { streamRepository.prepareLiveBroadcast(libraryId, streamId, ingestEndpoint) }
     }
@@ -555,6 +619,7 @@ internal class DefaultStreamHandler(
     }
 
     override fun stopStreaming() {
+        newBroadcastSession()
         stopAllOutputs()
         stopIngestStatusPolling()
         recordingStateListener?.onStreamStopped()

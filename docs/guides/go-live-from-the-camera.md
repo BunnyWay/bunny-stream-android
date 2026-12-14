@@ -122,5 +122,8 @@ binding.cameraUpload.hideDefaultControls = true
 - Broadcasting from the emulator works (virtual camera), but test on a device for real encoder
   performance.
 - The SDK does not ask for permissions; that flow stays in your app (step 2).
+- Regenerating the stream key while broadcasting (`regenerateStreamKey`, or the dashboard) makes
+  the ingest drop the camera. The view reads the new key while it reconnects and continues the
+  same stream after a few seconds.
 Working example: `GoLiveActivity` (live) and `RecordingActivity` (record to VOD) in the
 [demo app](https://github.com/BunnyWay/bunny-stream-android/blob/main/app/README.md).

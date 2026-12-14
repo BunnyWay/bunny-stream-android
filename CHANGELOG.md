@@ -46,7 +46,8 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   returns the stream with it. The old key stops working at once. An encoder publishing to the
   stream is disconnected, and continues the same stream when it reconnects with the new key. The
   API refuses it for an ended stream and for a stream created by publishing with the library's
-  stream key.
+  stream key. The camera view picks up the new key by itself and continues the broadcast after a
+  short break.
 - `LiveStream.ingestEndpoints` lists where to publish over RTMP, RTMPS and SRT, each with a primary
   and a backup URL. `liveStreamRepository.getLiveIngestEndpoints(libraryId, liveStreamId)` reads
   them without the rest of the stream, or, without a stream ID, for the library's auto-create

@@ -142,7 +142,9 @@ repo.regenerateStreamKey(libraryId, streamId).fold(
 
 The old key stops working at once. If the stream is live, its encoders are disconnected within a
 few seconds. The stream does not end: an encoder that reconnects with the new key within the
-reconnect window continues the same stream, recording and DVR window.
+reconnect window continues the same stream, recording and DVR window. The camera view from
+[Go live from the camera](go-live-from-the-camera.md) does this by itself: it reads the new key
+while reconnecting and is back on air after a few seconds.
 
 ## Start and stop
 
