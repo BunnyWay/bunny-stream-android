@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -16,6 +18,7 @@ import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamThumbnail
+import net.bunny.api.model.LiveStreamStatus
 import net.bunny.api.upload.model.UploadEvent
 
 /**
@@ -27,6 +30,9 @@ class LiveStreamEditorViewModel : ViewModel() {
 
     companion object {
         private const val TAG = "BunnyLive/EditorVM"
+
+        /** How often the editor re-reads the stream to notice it going live. */
+        private const val STATUS_REFRESH_MS = 5_000L
     }
 
     /** A thumbnail chosen in the editor, applied once the stream exists (post create/update). */
@@ -76,7 +82,13 @@ class LiveStreamEditorViewModel : ViewModel() {
     }
 
     data class UiState(
+        /** The stream as loaded; the form is seeded from it and the patch is the difference to it. */
         val stream: LiveStream? = null,
+        /**
+         * The stream as last re-read while the editor is open. It can go live meanwhile, and then
+         * the API only takes a new title, description or end time, so the form locks the rest.
+         */
+        val latest: LiveStream? = null,
         val loading: Boolean = false,
         val saving: Boolean = false,
         /** Set after a successful *update* — the editor pops back. */
@@ -127,11 +139,30 @@ class LiveStreamEditorViewModel : ViewModel() {
                         ?.let { TrailerState.Ready(it, deletable = false) }
                         ?: TrailerState.None
                     mutableUiState.update {
-                        it.copy(loading = false, stream = stream, trailer = trailer)
+                        it.copy(loading = false, stream = stream, latest = stream, trailer = trailer)
                     }
                     loadThumbnails(streamId)
+                    watchStatus(streamId)
                 },
             )
+        }
+    }
+
+    /** Re-reads the edited stream every few seconds, so the form sees it going live. */
+    private fun watchStatus(streamId: String) {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(STATUS_REFRESH_MS)
+                repository.getLiveStream(libraryId, streamId).fold(
+                    onErr = { error -> Log.w(TAG, "status refresh failed: ${error.message}") },
+                    onOk = { latest ->
+                        if (latest.status != uiState.value.latest?.status) {
+                            Log.d(TAG, "status now ${latest.status}")
+                        }
+                        mutableUiState.update { it.copy(latest = latest) }
+                    },
+                )
+            }
         }
     }
 
@@ -214,8 +245,7 @@ class LiveStreamEditorViewModel : ViewModel() {
                     onOk = { created ->
                         Log.d(
                             TAG,
-                            "create ok — id=${created.id} streamKey=${created.streamKey} " +
-                                "hls=${created.playbackUrlHls}",
+                            "create ok — id=${created.id} hls=${created.playbackUrlHls}",
                         )
                         App.di.dualPublishPreferences.setDualPublish(created.id, dualPublish)
                         // Thumbnail is best-effort: a failure here shouldn't hide the created
@@ -233,7 +263,8 @@ class LiveStreamEditorViewModel : ViewModel() {
                     mutableUiState.update { it.copy(saving = false, error = "The stream has not loaded yet") }
                     return@launch
                 }
-                val patch = editPatch(stored, request)
+                val running = (uiState.value.latest ?: stored).status == LiveStreamStatus.RUNNING
+                val patch = editPatch(stored, request, running)
                 Log.d(TAG, "update patch=$patch")
                 repository.updateLiveStream(libraryId, streamId, patch).fold(
                     onErr = { error ->

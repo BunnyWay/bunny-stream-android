@@ -36,6 +36,10 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 - Live stream outputs are sent and read as `outputs`, which replaced the deprecated `rtmpOutputs`
   in the Stream API. `LiveStream.rtmpOutputs` and `LiveStreamCreateRequest.rtmpOutputs` keep their
   names. Nothing to change in your app.
+- `toString()` of `LiveStream` and `RtmpOutput` shows `***` instead of the stream key, so logging a
+  stream, an output, a `LiveStreamCreateRequest` or a `LiveStreamPatch` no longer leaks keys. An
+  empty key (a stream created by publishing to a library key) still shows as empty. Equality and
+  the values you read are unchanged.
 
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.
