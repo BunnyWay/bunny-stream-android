@@ -46,6 +46,10 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 
 ### Fixed
 
+- The SDK's HTTP log (logcat tag `BunnyLive/HTTP`, written in release builds too) showed stream
+  keys from request and response bodies, for example when reading a live stream or saving its
+  outputs. Keys now show as `***`, and SRT URLs, which carry the key, show only their host and
+  port.
 - On a playback-only instance (no API key), VOD failed with "Source error" on libraries that block
   requests without a referrer. The player settings request to `/videos/{id}/play` went out without
   the `Referer` header the other `/play` calls send, so the server answered 401 and the player had

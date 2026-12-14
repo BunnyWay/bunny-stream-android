@@ -224,7 +224,8 @@ class BunnyStreamApi private constructor(
         // inspectable from logcat (tag: BunnyLive/HTTP). Bodies are logged only when they're small
         // and textual (JSON/text/form/xml); large or binary payloads — image/video uploads — are
         // summarized as "<N bytes type>" instead of being buffered into a String, which would OOM
-        // the app. Secret header values (AccessKey, AuthorizationSignature) are redacted.
+        // the app. Secret header values (AccessKey, AuthorizationSignature) are redacted, and so are
+        // stream keys inside bodies (see [redactBodySecrets]).
         .addInterceptor(Interceptor { chain ->
             val request = chain.request()
 
@@ -240,7 +241,7 @@ class BunnyStreamApi private constructor(
             val responseBody = if (response.isTextBody() &&
                 (response.body?.contentLength() ?: 0L) <= HTTP_LOG_MAX_BODY_BYTES
             ) {
-                response.peekBody(HTTP_LOG_MAX_BODY_BYTES).string()
+                redactBodySecrets(response.peekBody(HTTP_LOG_MAX_BODY_BYTES).string())
             } else {
                 response.body?.let { "<${it.contentLength()} bytes ${it.contentType() ?: "binary"}>" }
                     .orEmpty()
@@ -417,6 +418,30 @@ private fun formatHeaders(headers: Headers): String {
     }
 }
 
+/**
+ * A JSON `streamKey` member (any case) with a non-empty string value; group 1 keeps the name and
+ * colon. The value may also run to the end of the text: a logged body is cut at
+ * [HTTP_LOG_MAX_BODY_BYTES], and the cut can fall inside a key.
+ */
+private val STREAM_KEY_MEMBER =
+    Regex("""("streamKey"\s*:\s*)"(?:[^"\\]|\\.)+(?:"|\\?$)""", RegexOption.IGNORE_CASE)
+
+/**
+ * An SRT URL's query, which carries the stream key; group 1 keeps the scheme, host and port.
+ * Also matches the JSON-escaped form, `srt:\/\/`.
+ */
+private val SRT_URL_QUERY = Regex("""(srt:(?:\\?/){2}[^"?\s]*)\?[^"\s]*""", RegexOption.IGNORE_CASE)
+
+/**
+ * Hides the secrets a logged body can hold: every non-empty `streamKey` value (a stream's, an
+ * output's, the library's auto-create key) becomes `***`, and an SRT URL keeps only
+ * `srt://host:port?***`. An empty key stays empty, so a stream created with the library's key is
+ * still recognisable.
+ */
+internal fun redactBodySecrets(body: String): String = body
+    .replace(STREAM_KEY_MEMBER) { "${it.groupValues[1]}\"***\"" }
+    .replace(SRT_URL_QUERY) { "${it.groupValues[1]}?***" }
+
 /** Bodies larger than this are summarized rather than buffered into a String for the log. */
 private const val HTTP_LOG_MAX_BODY_BYTES = 64L * 1024L
 
@@ -431,7 +456,7 @@ private fun describeRequestBody(body: RequestBody?): String? {
     return if (body.contentType().isTextual() && contentLength in 1..HTTP_LOG_MAX_BODY_BYTES) {
         val buffer = Buffer()
         body.writeTo(buffer)
-        buffer.readUtf8()
+        redactBodySecrets(buffer.readUtf8())
     } else {
         "<$contentLength bytes ${body.contentType() ?: "binary"}>"
     }
