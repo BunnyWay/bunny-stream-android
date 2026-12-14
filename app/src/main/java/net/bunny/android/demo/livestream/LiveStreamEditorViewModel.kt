@@ -93,6 +93,8 @@ class LiveStreamEditorViewModel : ViewModel() {
          * API fixes the type, DVR, recording and outputs then, even before the stream has started.
          */
         val encoderConnected: Boolean? = null,
+        /** Whether a new stream key is being issued. */
+        val regeneratingKey: Boolean = false,
         val loading: Boolean = false,
         val saving: Boolean = false,
         /** Set after a successful *update* — the editor pops back. */
@@ -190,6 +192,29 @@ class LiveStreamEditorViewModel : ViewModel() {
                 mutableUiState.update { it.copy(encoderConnected = connected) }
             },
         )
+    }
+
+    /**
+     * Replaces the stream's key. The old key stops working at once; an encoder publishing to the
+     * stream is disconnected, and carries on with the same stream once it reconnects with the new
+     * key.
+     */
+    fun regenerateKey(streamId: String) {
+        if (uiState.value.regeneratingKey) return
+        Log.d(TAG, "regenerateKey id=$streamId")
+        mutableUiState.update { it.copy(regeneratingKey = true) }
+        viewModelScope.launch {
+            repository.regenerateStreamKey(libraryId, streamId).fold(
+                onErr = { error ->
+                    Log.w(TAG, "regenerateStreamKey failed: ${error.message}")
+                    mutableUiState.update { it.copy(regeneratingKey = false, error = error.message) }
+                },
+                onOk = { stream ->
+                    Log.d(TAG, "regenerateStreamKey ok")
+                    mutableUiState.update { it.copy(regeneratingKey = false, latest = stream) }
+                },
+            )
+        }
     }
 
     /**

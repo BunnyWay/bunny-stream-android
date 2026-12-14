@@ -193,6 +193,8 @@ fun LiveStreamEditorRoute(
             initial = uiState.stream,
             latest = uiState.latest,
             encoderConnected = uiState.encoderConnected,
+            regeneratingKey = uiState.regeneratingKey,
+            onRegenerateKey = { streamId?.let(viewModel::regenerateKey) },
             trailer = uiState.trailer,
             onUploadTrailer = viewModel::uploadTrailer,
             onDeleteTrailer = viewModel::deleteTrailer,
@@ -261,7 +263,7 @@ private fun LiveStreamSummaryScreen(
             )
             Spacer(modifier = Modifier.height(16.dp))
 
-            RtmpStreamDetailsCard(stream = stream)
+            IngestDetailsCard(stream = stream)
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -297,26 +299,47 @@ private fun LiveStreamSummaryScreen(
     }
 }
 
+/** What the ingest card needs to offer a new stream key. */
+private class KeyRegeneration(
+    val inProgress: Boolean,
+    /** Whether an encoder may be publishing, which the confirmation then warns about. */
+    val encoderConnected: Boolean,
+    val onConfirm: () -> Unit,
+)
+
 /**
- * Mirror of the dashboard's ingest details card: stream key, primary/backup ingest URL
- * (copyable) and the current stream status.
+ * Mirror of the dashboard's ingest details card: the stream key, where to publish it over RTMP,
+ * RTMPS and SRT (each copyable), and the current stream status. With [keyRegeneration], it also
+ * offers a new key, after a confirmation.
  */
 @Composable
-private fun RtmpStreamDetailsCard(stream: LiveStream) {
+private fun IngestDetailsCard(stream: LiveStream, keyRegeneration: KeyRegeneration? = null) {
     val fallback = net.bunny.api.BuildConfig.LIVE_RTMP_ENDPOINT
+    val endpoints = stream.ingestEndpoints
+    val primary = stringResource(R.string.live_badge_primary)
+    val backup = stringResource(R.string.live_badge_backup)
+    // An empty key marks a stream created by publishing with the library's stream key.
+    val autoCreated = stream.streamKey?.isEmpty() == true
 
     SectionCard(title = stringResource(R.string.live_section_ingest_details)) {
-        CopyableRow(stringResource(R.string.live_label_stream_key), stream.streamKey)
-        CopyableRow(
-            stringResource(R.string.live_label_ingest_url),
-            stream.primaryIngestUrl ?: fallback,
-            badge = stringResource(R.string.live_badge_primary),
-        )
-        CopyableRow(
-            stringResource(R.string.live_label_ingest_url),
-            stream.backupIngestUrl ?: fallback,
-            badge = stringResource(R.string.live_badge_backup),
-        )
+        if (autoCreated) {
+            Text(
+                text = stringResource(R.string.live_note_auto_created_key),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            CopyableRow(stringResource(R.string.live_label_stream_key), stream.streamKey)
+        }
+        val rtmpLabel = stringResource(R.string.live_label_rtmp_url)
+        CopyableRow(rtmpLabel, endpoints?.rtmp?.primary ?: stream.primaryIngestUrl ?: fallback, badge = primary)
+        CopyableRow(rtmpLabel, endpoints?.rtmp?.backup ?: stream.backupIngestUrl ?: fallback, badge = backup)
+        val rtmpsLabel = stringResource(R.string.live_label_rtmps_url)
+        CopyableRow(rtmpsLabel, endpoints?.rtmps?.primary, badge = primary)
+        CopyableRow(rtmpsLabel, endpoints?.rtmps?.backup, badge = backup)
+        val srtLabel = stringResource(R.string.live_label_srt_url)
+        CopyableRow(srtLabel, endpoints?.srt?.primary, badge = primary)
+        CopyableRow(srtLabel, endpoints?.srt?.backup, badge = backup)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.label_status),
@@ -328,8 +351,58 @@ private fun RtmpStreamDetailsCard(stream: LiveStream) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        // The API refuses a new key for an ended stream and for an auto-created one.
+        if (keyRegeneration != null && canRegenerateKey(stream)) {
+            RegenerateKeyButton(keyRegeneration)
+        }
     }
 }
+
+@Composable
+private fun RegenerateKeyButton(keyRegeneration: KeyRegeneration) {
+    var confirming by remember { mutableStateOf(false) }
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { confirming = true },
+        enabled = !keyRegeneration.inProgress,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.live_button_regenerate_key))
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.live_dialog_regenerate_key_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (keyRegeneration.encoderConnected) {
+                            R.string.live_dialog_regenerate_key_live
+                        } else {
+                            R.string.live_dialog_regenerate_key
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        keyRegeneration.onConfirm()
+                    },
+                ) { Text(stringResource(R.string.live_button_regenerate)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.button_cancel)) }
+            },
+        )
+    }
+}
+
+private fun canRegenerateKey(stream: LiveStream): Boolean =
+    !stream.streamKey.isNullOrEmpty() &&
+        stream.status != LiveStreamStatus.ENDED &&
+        stream.status != LiveStreamStatus.VOD_PROCESSING
 
 /**
  * Whether the stream can still be broadcast. A Bunny live stream is single-use: it can only be
@@ -435,6 +508,8 @@ private fun LiveStreamEditorScreen(
     latest: LiveStream?,
     /** Whether an encoder publishes to the stream; null until its ingest status has been read. */
     encoderConnected: Boolean?,
+    regeneratingKey: Boolean,
+    onRegenerateKey: () -> Unit,
     trailer: LiveStreamEditorViewModel.TrailerState,
     onUploadTrailer: (Uri) -> Unit,
     onDeleteTrailer: () -> Unit,
@@ -612,8 +687,21 @@ private fun LiveStreamEditorScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            if (initial != null) {
-                RtmpStreamDetailsCard(stream = initial)
+            if (current != null) {
+                // The latest read, so a new key shows as soon as it is issued.
+                IngestDetailsCard(
+                    stream = current,
+                    keyRegeneration = KeyRegeneration(
+                        inProgress = regeneratingKey,
+                        // A stream stays in PREVIEW or RUNNING after its encoder drops, so the
+                        // ingest read decides; the status only stands in until it arrives.
+                        encoderConnected = encoderConnected ?: (
+                            current.status == LiveStreamStatus.PREVIEW ||
+                                current.status == LiveStreamStatus.RUNNING
+                            ),
+                        onConfirm = onRegenerateKey,
+                    ),
+                )
                 Spacer(modifier = Modifier.height(16.dp))
             }
 

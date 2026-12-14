@@ -206,6 +206,15 @@
     <string name="live_section_ingest_details">Ingest stream details</string>
     <string name="live_label_stream_key">Stream key</string>
     <string name="live_label_ingest_url">Ingest URL</string>
+    <string name="live_label_rtmp_url">RTMP ingest URL</string>
+    <string name="live_label_rtmps_url">RTMPS ingest URL</string>
+    <string name="live_label_srt_url">SRT URL (includes the key)</string>
+    <string name="live_note_auto_created_key">Created by publishing with the library\'s stream key, so it has no key of its own: keep publishing with the library\'s key.</string>
+    <string name="live_button_regenerate_key">Regenerate stream key</string>
+    <string name="live_button_regenerate">Regenerate</string>
+    <string name="live_dialog_regenerate_key_title">Regenerate the stream key?</string>
+    <string name="live_dialog_regenerate_key">The current key stops working at once. Encoders have to use the new key.</string>
+    <string name="live_dialog_regenerate_key_live">The current key stops working at once, and the encoder publishing now is disconnected. It continues the same stream once it reconnects with the new key.</string>
     <string name="live_badge_primary">Primary</string>
     <string name="live_badge_backup">Backup</string>
     <string name="live_status_ready">Ready for live stream</string>
