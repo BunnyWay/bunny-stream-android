@@ -43,16 +43,18 @@ interface StreamCameraUploadView {
     /**
      * Optional override for the live RTMP ingest endpoint (e.g. a regional host shown in the
      * Bunny dashboard). `null` uses the stream's own primary ingest URL for [liveIngestProtocol].
-     * An override is used as given, whatever its scheme. Only used when [liveStreamId] is set.
+     * An override is used as given, whatever its scheme. Only used when [liveStreamId] is set, and
+     * not with [LiveIngestProtocol.SRT], whose URLs always come from the stream.
      */
     var liveIngestEndpoint: String?
 
     /**
-     * The protocol a live broadcast is published over: [LiveIngestProtocol.RTMP] (default) or
-     * [LiveIngestProtocol.RTMPS], which encrypts the video and the stream key on the way to Bunny.
-     * The primary and backup URLs come from the stream for the chosen protocol, so failover works
-     * the same way with either. Only used when [liveStreamId] is set; a recording to a new video
-     * always goes over RTMP. Set before the broadcast starts.
+     * The protocol a live broadcast is published over: [LiveIngestProtocol.RTMP] (default),
+     * [LiveIngestProtocol.RTMPS], which encrypts the video and the stream key on the way to Bunny,
+     * or [LiveIngestProtocol.SRT]. The primary and backup URLs come from the stream for the chosen
+     * protocol, so failover and [dualPublish] work the same way with each. Only used when
+     * [liveStreamId] is set; a recording to a new video always goes over RTMP. Set before the
+     * broadcast starts.
      */
     var liveIngestProtocol: LiveIngestProtocol
 

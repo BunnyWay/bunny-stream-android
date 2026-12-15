@@ -34,8 +34,8 @@ import net.bunny.recording.R
 import net.bunny.bunnystreamcameraupload.util.redactSecrets
 
 /**
- * Drives the camera broadcast over one **or two** RTMP ingest outputs via RootEncoder's
- * [MultiStream] (one encode → N outputs).
+ * Drives the camera broadcast over one **or two** ingest outputs via RootEncoder's [MultiStream]
+ * (one encode → N outputs), over RTMP (also RTMPS) or SRT, whichever the broadcast asked for.
  *
  * * **Single-publish (default):** one output, reconnecting with the iOS SDK's policy
  *   ([ReconnectPolicy]): up to 5 attempts since the last successful connect, exponential backoff
@@ -58,8 +58,11 @@ internal class DefaultStreamHandler(
         /** Dual-mode per-output retry delay (each output sticks to its own host). */
         private const val RETRY_DELAY_MS = 5000L
 
-        /** RTMP output capacity: index 0 = primary slot, index 1 = backup slot. */
+        /** Output capacity per protocol: index 0 = primary slot, index 1 = backup slot. */
         private const val RTMP_OUTPUTS = 2
+
+        /** The RootEncoder client types the view can publish with. */
+        private val OUTPUT_TYPES = listOf(MultiType.RTMP, MultiType.SRT)
 
         /** Capture frame rate. Matches RootEncoder's own default; named here because we pass it. */
         private const val FPS = 30
@@ -125,6 +128,13 @@ internal class DefaultStreamHandler(
     /** Whether this session is publishing to two outputs at once. */
     private var dualActive = false
 
+    /**
+     * The RootEncoder client type this broadcast's outputs use: [MultiType.SRT] for an SRT
+     * broadcast, [MultiType.RTMP] otherwise (RTMPS included). Set when the outputs start, so a
+     * stop always reaches the clients that were started.
+     */
+    private var outputType = MultiType.RTMP
+
     // region — single-mode reconnect + proactive-failover state (see [ReconnectPolicy])
 
     /** Single-mode ingest URLs resolved at start. Backup `null` when the stream has none. */
@@ -163,7 +173,7 @@ internal class DefaultStreamHandler(
 
     private val outputs = Array(RTMP_OUTPUTS) { Output(it) }
 
-    private fun client(index: Int) = stream.getStreamClient(MultiType.RTMP, index)
+    private fun client(index: Int) = stream.getStreamClient(outputType, index)
 
     private fun notify(endpoint: IngestEndpoint, state: IngestEndpointState) {
         recordingStateListener?.onIngestEndpointChanged(endpoint, state)
@@ -193,6 +203,9 @@ internal class DefaultStreamHandler(
     }
 
     private val rtmpCheckers: Array<ConnectChecker> = Array(RTMP_OUTPUTS) { makeChecker(it) }
+
+    /** The same callbacks for the SRT clients; only one protocol publishes at a time. */
+    private val srtCheckers: Array<ConnectChecker> = Array(RTMP_OUTPUTS) { makeChecker(it) }
 
     private fun handleStarted(index: Int, url: String) {
         val out = outputs[index]
@@ -309,7 +322,7 @@ internal class DefaultStreamHandler(
         out.connected = false
         notify(out.endpoint, IngestEndpointState.OFFLINE)
         Log.e(TAG, "output[$index] ${out.endpoint} gave up: \"$reason\"")
-        runCatching { stream.stopStream(MultiType.RTMP, index) }
+        runCatching { stream.stopStream(outputType, index) }
         if (outputs.none { it.active }) {
             timerJob?.cancel()
             recordingStartTime = null
@@ -487,13 +500,13 @@ internal class DefaultStreamHandler(
             container.context,
             rtmpCheckers,
             emptyArray(),
-            emptyArray(),
+            srtCheckers,
             emptyArray(),
             Camera2Source(container.context),
             MicrophoneSource(),
         )
-        for (i in 0 until RTMP_OUTPUTS) {
-            client(i).apply {
+        for (type in OUTPUT_TYPES) for (i in 0 until RTMP_OUTPUTS) {
+            stream.getStreamClient(type, i).apply {
                 setSocketType(SocketType.KTOR)
                 // RootEncoder's own logging prints the RTMP publish command verbatim, and the
                 // stream name Bunny requires carries the library access key. That would put a
@@ -539,7 +552,7 @@ internal class DefaultStreamHandler(
         liveIngestProtocol = LiveIngestProtocol.RTMP
         liveStartRequested = false
         // VOD recording has a single endpoint and no failover.
-        startWithEndpoint { streamRepository.prepareRecording(libraryId).map { ResolvedIngest(it) } }
+        startWithEndpoint(MultiType.RTMP) { streamRepository.prepareRecording(libraryId).map { ResolvedIngest(it) } }
     }
 
     override fun startLiveStreaming(
@@ -553,10 +566,11 @@ internal class DefaultStreamHandler(
         liveIngestOverride = ingestEndpoint
         liveIngestProtocol = protocol
         liveStartRequested = false
-        startWithEndpoint { streamRepository.prepareLiveBroadcast(libraryId, streamId, ingestEndpoint, protocol) }
+        val type = if (protocol == LiveIngestProtocol.SRT) MultiType.SRT else MultiType.RTMP
+        startWithEndpoint(type) { streamRepository.prepareLiveBroadcast(libraryId, streamId, ingestEndpoint, protocol) }
     }
 
-    private fun startWithEndpoint(prepare: suspend () -> BunnyResult<ResolvedIngest>) {
+    private fun startWithEndpoint(type: MultiType, prepare: suspend () -> BunnyResult<ResolvedIngest>) {
         recordingStateListener?.onStreamInitializing()
         scope.launch {
             when (val result = prepare()) {
@@ -572,6 +586,7 @@ internal class DefaultStreamHandler(
                         return@launch
                     }
                     resetOutputs()
+                    outputType = type
                     val ingest = result.value
                     val primary = ingest.primaryUrl
                     val backup = ingest.backupUrl
@@ -584,9 +599,9 @@ internal class DefaultStreamHandler(
                         for (i in 0 until RTMP_OUTPUTS) client(i).setReTries(12)
                         outputs[0].apply { url = primary; endpoint = IngestEndpoint.PRIMARY; active = true }
                         outputs[1].apply { url = backup; endpoint = IngestEndpoint.BACKUP; active = true }
-                        Log.d(TAG, "startStream DUAL primary=${primary.redactSecrets()} + backup=${backup.redactSecrets()}")
-                        stream.startStream(MultiType.RTMP, 0, primary)
-                        stream.startStream(MultiType.RTMP, 1, backup)
+                        Log.d(TAG, "startStream DUAL $type primary=${primary.redactSecrets()} + backup=${backup.redactSecrets()}")
+                        stream.startStream(type, 0, primary)
+                        stream.startStream(type, 1, backup)
                     } else {
                         dualActive = false
                         singlePrimaryUrl = primary
@@ -601,8 +616,8 @@ internal class DefaultStreamHandler(
                             endpoint = IngestEndpoint.PRIMARY
                             active = true
                         }
-                        Log.d(TAG, "startStream SINGLE primary=${primary.redactSecrets()} hasBackup=${backup != null}")
-                        stream.startStream(MultiType.RTMP, 0, primary)
+                        Log.d(TAG, "startStream SINGLE $type primary=${primary.redactSecrets()} hasBackup=${backup != null}")
+                        stream.startStream(type, 0, primary)
                     }
                 }
             }
@@ -625,7 +640,7 @@ internal class DefaultStreamHandler(
     private fun stopAllOutputs() {
         for (i in 0 until RTMP_OUTPUTS) {
             if (outputs[i].active) {
-                runCatching { stream.stopStream(MultiType.RTMP, i) }
+                runCatching { stream.stopStream(outputType, i) }
                 outputs[i].active = false
             }
         }

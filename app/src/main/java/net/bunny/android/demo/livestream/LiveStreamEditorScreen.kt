@@ -91,6 +91,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.bunny.android.demo.player.BunnyPlayerComposable
 import net.bunny.android.demo.App
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import net.bunny.bunnystreamcameraupload.LiveIngestProtocol
 import net.bunny.android.demo.R
 import net.bunny.android.demo.recording.GoLiveActivity
 import net.bunny.android.demo.settings.BroadcastOptions
@@ -574,7 +579,7 @@ private fun LiveStreamEditorScreen(
         initial?.id?.let { App.di.broadcastPreferences.get(it) } ?: BroadcastOptions()
     }
     var dualPublish by rememberSaveable(initial) { mutableStateOf(storedBroadcast.dualPublish) }
-    var rtmps by rememberSaveable(initial) { mutableStateOf(storedBroadcast.rtmps) }
+    var protocol by rememberSaveable(initial) { mutableStateOf(storedBroadcast.protocol) }
     // Pre-stream trailer on/off. The trailer video itself is owned by the ViewModel ([trailer]);
     // this only toggles whether the form submits it. Seeded on from an existing trailer (edit mode).
     var trailerEnabled by rememberSaveable(initial) {
@@ -1018,12 +1023,8 @@ private fun LiveStreamEditorScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            SectionCard(title = stringResource(R.string.live_section_rtmps)) {
-                SwitchRow(
-                    label = stringResource(R.string.live_label_rtmps),
-                    checked = rtmps,
-                    subtitle = stringResource(R.string.live_subtitle_rtmps),
-                ) { rtmps = it }
+            SectionCard(title = stringResource(R.string.live_section_ingest_protocol)) {
+                IngestProtocolChoice(selected = protocol) { protocol = it }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -1076,7 +1077,7 @@ private fun LiveStreamEditorScreen(
                                 .takeIf { it.isNotEmpty() },
                         ),
                         thumbnail,
-                        BroadcastOptions(dualPublish = dualPublish, rtmps = rtmps),
+                        BroadcastOptions(dualPublish = dualPublish, protocol = protocol),
                     )
                 },
                 enabled = canSubmit,
@@ -1117,6 +1118,48 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
             Spacer(modifier = Modifier.height(12.dp))
             content()
         }
+    }
+}
+
+/** How this device publishes to the stream: RTMP, RTMPS or SRT, one radio row each. */
+@Composable
+private fun IngestProtocolChoice(selected: LiveIngestProtocol, onSelect: (LiveIngestProtocol) -> Unit) {
+    Column(modifier = Modifier.selectableGroup()) {
+        for (protocol in LiveIngestProtocol.entries) {
+            val (label, subtitle) = when (protocol) {
+                LiveIngestProtocol.RTMP -> R.string.live_label_protocol_rtmp to R.string.live_subtitle_protocol_rtmp
+                LiveIngestProtocol.RTMPS -> R.string.live_label_protocol_rtmps to R.string.live_subtitle_protocol_rtmps
+                LiveIngestProtocol.SRT -> R.string.live_label_protocol_srt to R.string.live_subtitle_protocol_srt
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = protocol == selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(protocol) },
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = protocol == selected, onClick = null)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = stringResource(label), color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        text = stringResource(subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.live_note_ingest_protocol),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }
 

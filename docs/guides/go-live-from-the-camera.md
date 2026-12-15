@@ -109,6 +109,20 @@ the stream, so failover, dual publish and key regeneration work the same as over
 stays the default. If you also set `liveIngestEndpoint`, the view publishes to that URL as given,
 so give it an `rtmps://` URL too.
 
+## SRT
+
+```kotlin
+binding.cameraUpload.liveIngestProtocol = LiveIngestProtocol.SRT   // set BEFORE going live
+```
+
+Publishes over SRT (UDP port 8890) to the stream's own primary and backup SRT URLs. SRT resends
+lost packets within a fixed latency window (120 ms on Bunny) instead of stalling the connection,
+which helps on weak mobile networks. Failover, dual publish and key regeneration work as over
+RTMP. Two differences: SRT to Bunny is not encrypted (pick RTMPS for that), and
+`liveIngestEndpoint` does not apply, because the SRT URLs carry the stream key and Bunny's
+connection settings. A stream without SRT URLs fails to start with a clear error rather than
+falling back to RTMP.
+
 ## Dual publish
 
 ```kotlin

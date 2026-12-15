@@ -57,6 +57,11 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   `liveIngestProtocol = LiveIngestProtocol.RTMPS` before going live. The video and the stream key
   are then encrypted on the way to Bunny (port 443), with the same primary/backup failover and dual
   publish as over RTMP. Plain RTMP stays the default.
+- The camera view can broadcast over SRT: set `liveIngestProtocol = LiveIngestProtocol.SRT`. SRT
+  resends lost packets within a fixed latency window instead of stalling, which helps on weak
+  mobile networks. The view publishes to the stream's own SRT URLs (UDP port 8890), with the same
+  failover, dual publish and recovery from a regenerated key as over RTMP. SRT to Bunny is not
+  encrypted, and `liveIngestEndpoint` does not apply to it.
 
 ### Changed
 

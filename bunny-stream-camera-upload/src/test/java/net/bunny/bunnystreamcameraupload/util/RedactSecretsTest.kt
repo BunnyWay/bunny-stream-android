@@ -46,6 +46,16 @@ class RedactSecretsTest {
     }
 
     @Test
+    fun `an SRT url keeps only its host and port`() {
+        val srt = "srt://global.srt.mediadelivery.net:8890?mode=caller&streamid=publish:live/$STREAM_KEY&latency=120000"
+
+        val redacted = srt.redactSecrets()
+
+        assertEquals("srt://global.srt.mediadelivery.net:8890?***", redacted)
+        assertFalse(redacted.contains(STREAM_KEY.take(8)))
+    }
+
+    @Test
     fun `a url carrying no credential is left readable`() {
         assertEquals("rtmp://ingest.example.net/live/", "rtmp://ingest.example.net/live/".redactSecrets())
     }

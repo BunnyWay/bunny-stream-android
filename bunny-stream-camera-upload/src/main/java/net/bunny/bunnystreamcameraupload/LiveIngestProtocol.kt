@@ -4,8 +4,8 @@ package net.bunny.bunnystreamcameraupload
  * The protocol a live broadcast is published over. Set it on
  * [StreamCameraUploadView.liveIngestProtocol] before the broadcast starts.
  *
- * Both publish to the same live stream with the same stream key; the SDK takes the matching primary
- * and backup ingest URLs from the stream (`LiveStream.ingestEndpoints`).
+ * All of them publish to the same live stream with the same stream key; the SDK takes the matching
+ * primary and backup ingest URLs from the stream (`LiveStream.ingestEndpoints`).
  */
 enum class LiveIngestProtocol {
     /** Plain RTMP (`rtmp://`, port 1935). The video and the stream key travel unencrypted. */
@@ -17,4 +17,12 @@ enum class LiveIngestProtocol {
      * handshake.
      */
     RTMPS,
+
+    /**
+     * SRT (`srt://`, UDP port 8890). Resends lost packets within a fixed latency window (120 ms on
+     * Bunny) instead of stalling like a TCP connection, which helps on lossy mobile networks. Not
+     * encrypted: the stream key is part of the URL. The URLs come from the stream as they are, so
+     * [StreamCameraUploadView.liveIngestEndpoint] does not apply.
+     */
+    SRT,
 }

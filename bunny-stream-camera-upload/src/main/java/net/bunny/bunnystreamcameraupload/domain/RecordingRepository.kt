@@ -26,7 +26,11 @@ internal interface RecordingRepository {
     suspend fun prepareRecording(libraryId: Long): BunnyResult<String>
 
     /**
-     * Resolves the RTMP or RTMPS publish target(s) for an existing live stream.
+     * Resolves the RTMP, RTMPS or SRT publish target(s) for an existing live stream.
+     *
+     * For [LiveIngestProtocol.SRT] the stream's own SRT URLs are returned as they are (they carry
+     * the key already), [ingestEndpoint] is ignored, and a stream without them fails with
+     * [net.bunny.api.error.BunnyError.InvalidState]. For RTMP and RTMPS:
      *
      * Fetches the live stream (to obtain its `streamKey`) and builds the publish URL as
      * `"$host/$streamKey"`. The primary host is [ingestEndpoint] when provided, otherwise the
