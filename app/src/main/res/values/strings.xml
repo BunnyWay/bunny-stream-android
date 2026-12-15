@@ -267,6 +267,9 @@
     <string name="live_label_rtmp_stream_key">Stream Key</string>
     <string name="live_button_add_live_output">Add live output</string>
     <string name="live_note_max_live_outputs">Maximum of %1$d live outputs.</string>
+    <string name="live_section_rtmps">Encrypted ingest</string>
+    <string name="live_label_rtmps">Publish over RTMPS</string>
+    <string name="live_subtitle_rtmps">Encrypts the video and the stream key on the way to Bunny (port 443). Applies when this device goes live.</string>
     <string name="live_section_dual_publish">Dual publish</string>
     <string name="live_label_dual_publish">Publish to primary + backup at once</string>
     <string name="live_subtitle_dual_publish">Streams to both ingests simultaneously for instant failover. Doubles the upload bandwidth, so use it only on a strong connection.</string>

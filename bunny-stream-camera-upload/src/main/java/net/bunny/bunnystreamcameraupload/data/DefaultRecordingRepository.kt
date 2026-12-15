@@ -11,7 +11,9 @@ import net.bunny.api.error.BunnyResult
 import net.bunny.api.error.map
 import net.bunny.api.livestream.domain.model.LiveStreamIngestStatus
 import net.bunny.api.model.LiveStreamStatus
+import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.video.domain.model.CreateVideoRequest
+import net.bunny.bunnystreamcameraupload.LiveIngestProtocol
 import net.bunny.bunnystreamcameraupload.domain.RecordingRepository
 import net.bunny.bunnystreamcameraupload.domain.ResolvedIngest
 import net.bunny.bunnystreamcameraupload.util.redactSecrets
@@ -117,6 +119,7 @@ internal class DefaultRecordingRepository(
         libraryId: Long,
         streamId: String,
         ingestEndpoint: String?,
+        protocol: LiveIngestProtocol,
     ): BunnyResult<ResolvedIngest> = withContext(coroutineDispatcher) {
         when (val result = sdk().liveStreamRepository.getLiveStream(libraryId, streamId)) {
             is BunnyResult.Err -> result
@@ -160,18 +163,47 @@ internal class DefaultRecordingRepository(
                         // Publish to the real primary ingest host from the API (overridable via
                         // [ingestEndpoint]); keep the backup host for failover. Fall back to the SDK
                         // default host only when the API omits the primary.
-                        val primaryHost = (ingestEndpoint ?: stream.primaryIngestUrl ?: BuildConfig.LIVE_RTMP_ENDPOINT)
-                            .trimEnd('/')
+                        val hosts = stream.ingestHosts(protocol)
+                        if (ingestEndpoint != null && !ingestEndpoint.startsWith(protocol.scheme, ignoreCase = true)) {
+                            Log.w(TAG, "the ingest override is not $protocol; publishing to it as given")
+                        }
+                        val primaryHost = (ingestEndpoint ?: hosts.primary).trimEnd('/')
                         val primaryUrl = "$primaryHost/$streamKey"
-                        val backupUrl = stream.backupIngestUrl
+                        val backupUrl = hosts.backup
                             ?.takeIf { it.isNotBlank() }
                             ?.let { "${it.trimEnd('/')}/$streamKey" }
                         // Log hosts only — the stream key is a secret and must not leak to logcat.
-                        Log.d(TAG, "live ingest primaryHost=$primaryHost hasBackup=${backupUrl != null}")
+                        Log.d(TAG, "live ingest $protocol primaryHost=$primaryHost hasBackup=${backupUrl != null}")
                         BunnyResult.Ok(ResolvedIngest(primaryUrl, backupUrl))
                     }
                 }
             }
         }
     }
+
+    /** A primary and an optional backup ingest host, without the stream key. */
+    private data class IngestHosts(val primary: String, val backup: String?)
+
+    /**
+     * The stream's own ingest hosts for [protocol], falling back to the SDK default primary when
+     * the API leaves it out. Never falls back to the other protocol: a broadcast asked to be
+     * encrypted is not sent in the clear.
+     */
+    private fun LiveStream.ingestHosts(protocol: LiveIngestProtocol): IngestHosts = when (protocol) {
+        LiveIngestProtocol.RTMP -> IngestHosts(
+            primary = primaryIngestUrl?.takeIf { it.isNotBlank() } ?: BuildConfig.LIVE_RTMP_ENDPOINT,
+            backup = backupIngestUrl,
+        )
+        LiveIngestProtocol.RTMPS -> IngestHosts(
+            primary = ingestEndpoints?.rtmps?.primary?.takeIf { it.isNotBlank() } ?: BuildConfig.LIVE_RTMPS_ENDPOINT,
+            backup = ingestEndpoints?.rtmps?.backup,
+        )
+    }
+
+    /** The URL scheme of this protocol, with its separator. */
+    private val LiveIngestProtocol.scheme: String
+        get() = when (this) {
+            LiveIngestProtocol.RTMP -> "rtmp://"
+            LiveIngestProtocol.RTMPS -> "rtmps://"
+        }
 }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import net.bunny.bunnystreamcameraupload.DeviceCamera
 import net.bunny.bunnystreamcameraupload.IngestEndpoint
 import net.bunny.bunnystreamcameraupload.IngestEndpointState
+import net.bunny.bunnystreamcameraupload.LiveIngestProtocol
 import net.bunny.bunnystreamcameraupload.RecordingDurationListener
 import net.bunny.bunnystreamcameraupload.RecordingStateListener
 import net.bunny.bunnystreamcameraupload.util.ScreenUtil
@@ -105,6 +106,9 @@ internal class DefaultStreamHandler(
 
     /** The ingest host override [startLiveStreaming] was given, reused when re-reading the key. */
     private var liveIngestOverride: String? = null
+
+    /** The protocol [startLiveStreaming] was given, reused when re-reading the key. */
+    private var liveIngestProtocol = LiveIngestProtocol.RTMP
 
     /** Re-reads the live stream's key while an output reconnects (see [refreshLiveIngest]). */
     private var ingestRefreshJob: Job? = null
@@ -324,9 +328,11 @@ internal class DefaultStreamHandler(
         val live = activeLiveStream ?: return
         if (ingestRefreshJob?.isActive == true) return
         val override = liveIngestOverride
+        val protocol = liveIngestProtocol
         val session = broadcastSession
         ingestRefreshJob = scope.launch {
-            val ingest = when (val result = streamRepository.prepareLiveBroadcast(live.first, live.second, override)) {
+            val result = streamRepository.prepareLiveBroadcast(live.first, live.second, override, protocol)
+            val ingest = when (result) {
                 is BunnyResult.Ok -> result.value
                 is BunnyResult.Err -> {
                     Log.w(TAG, "re-reading the stream key failed: ${result.message}")
@@ -530,17 +536,24 @@ internal class DefaultStreamHandler(
         newBroadcastSession()
         activeLiveStream = null
         liveIngestOverride = null
+        liveIngestProtocol = LiveIngestProtocol.RTMP
         liveStartRequested = false
         // VOD recording has a single endpoint and no failover.
         startWithEndpoint { streamRepository.prepareRecording(libraryId).map { ResolvedIngest(it) } }
     }
 
-    override fun startLiveStreaming(libraryId: Long, streamId: String, ingestEndpoint: String?) {
+    override fun startLiveStreaming(
+        libraryId: Long,
+        streamId: String,
+        ingestEndpoint: String?,
+        protocol: LiveIngestProtocol,
+    ) {
         newBroadcastSession()
         activeLiveStream = libraryId to streamId
         liveIngestOverride = ingestEndpoint
+        liveIngestProtocol = protocol
         liveStartRequested = false
-        startWithEndpoint { streamRepository.prepareLiveBroadcast(libraryId, streamId, ingestEndpoint) }
+        startWithEndpoint { streamRepository.prepareLiveBroadcast(libraryId, streamId, ingestEndpoint, protocol) }
     }
 
     private fun startWithEndpoint(prepare: suspend () -> BunnyResult<ResolvedIngest>) {

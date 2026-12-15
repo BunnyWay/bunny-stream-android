@@ -3,7 +3,7 @@ package net.bunny.android.demo.di
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import net.bunny.android.demo.settings.DualPublishPreferences
+import net.bunny.android.demo.settings.BroadcastPreferences
 import net.bunny.android.demo.settings.LocalPrefs
 import net.bunny.android.demo.settings.ResumePositionPreferences
 import net.bunny.api.BunnyStreamApi
@@ -15,11 +15,12 @@ class Di(val context: Context) {
 
     private val prefs = context.getSharedPreferences("", Context.MODE_PRIVATE)
     private val resumePrefs = context.getSharedPreferences("resume_position_prefs", Context.MODE_PRIVATE)
-    private val dualPublishPrefs = context.getSharedPreferences("dual_publish_prefs", Context.MODE_PRIVATE)
+    // Named for the first option it held; it keeps that name so stored choices survive.
+    private val broadcastPrefs = context.getSharedPreferences("dual_publish_prefs", Context.MODE_PRIVATE)
 
     val localPrefs = LocalPrefs(prefs)
     val resumePositionPrefs = ResumePositionPreferences(resumePrefs) // Add this line
-    val dualPublishPreferences = DualPublishPreferences(dualPublishPrefs)
+    val broadcastPreferences = BroadcastPreferences(broadcastPrefs)
 
     init {
         // Release builds ship without demo credentials and the settings screen starts empty, so

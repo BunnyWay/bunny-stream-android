@@ -17,6 +17,7 @@ import androidx.core.view.isVisible
 import net.bunny.android.demo.App
 import net.bunny.android.demo.R
 import net.bunny.android.demo.databinding.ActivityRecordingBinding
+import net.bunny.bunnystreamcameraupload.LiveIngestProtocol
 
 /**
  * Broadcasts the device camera/mic to an existing Bunny *live stream* (RTMP publish).
@@ -55,9 +56,12 @@ class GoLiveActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.recordingView.liveStreamId = streamId
-        // Per-stream client option set in the editor (not stored on Bunny); off unless the user
-        // enabled "Dual publish" for this stream.
-        binding.recordingView.dualPublish = App.di.dualPublishPreferences.isDualPublish(streamId)
+        // Per-stream client options set in the editor (not stored on Bunny); off unless the user
+        // enabled them for this stream.
+        val broadcast = App.di.broadcastPreferences.get(streamId)
+        binding.recordingView.dualPublish = broadcast.dualPublish
+        binding.recordingView.liveIngestProtocol =
+            if (broadcast.rtmps) LiveIngestProtocol.RTMPS else LiveIngestProtocol.RTMP
 
         binding.recordingView.closeStreamClickListener = OnClickListener {
             finish()

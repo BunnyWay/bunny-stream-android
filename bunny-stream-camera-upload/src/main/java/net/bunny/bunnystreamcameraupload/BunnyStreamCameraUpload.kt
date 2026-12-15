@@ -93,6 +93,8 @@ class BunnyStreamCameraUpload @JvmOverloads constructor(
 
     override var liveIngestEndpoint: String? = null
 
+    override var liveIngestProtocol: LiveIngestProtocol = LiveIngestProtocol.RTMP
+
     override var dualPublish: Boolean
         get() = streamHandler.dualPublish
         set(value) {
@@ -186,7 +188,7 @@ class BunnyStreamCameraUpload @JvmOverloads constructor(
 
                 val streamId = liveStreamId
                 if (streamId != null) {
-                    streamHandler.startLiveStreaming(libraryId, streamId, liveIngestEndpoint)
+                    streamHandler.startLiveStreaming(libraryId, streamId, liveIngestEndpoint, liveIngestProtocol)
                 } else {
                     streamHandler.startStreaming(libraryId)
                 }

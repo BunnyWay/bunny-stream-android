@@ -2,6 +2,7 @@ package net.bunny.bunnystreamcameraupload.domain
 
 import net.bunny.api.error.BunnyResult
 import net.bunny.api.livestream.domain.model.LiveStreamIngestStatus
+import net.bunny.bunnystreamcameraupload.LiveIngestProtocol
 
 /**
  * Server-side operations the camera broadcaster needs: creating the video a recording publishes
@@ -25,13 +26,14 @@ internal interface RecordingRepository {
     suspend fun prepareRecording(libraryId: Long): BunnyResult<String>
 
     /**
-     * Resolves the RTMP publish target(s) for an existing live stream.
+     * Resolves the RTMP or RTMPS publish target(s) for an existing live stream.
      *
      * Fetches the live stream (to obtain its `streamKey`) and builds the publish URL as
      * `"$host/$streamKey"`. The primary host is [ingestEndpoint] when provided, otherwise the
-     * stream's `primaryIngestUrl` from the API, otherwise the SDK default
-     * ([net.bunny.api.BuildConfig.LIVE_RTMP_ENDPOINT]). The stream's `backupIngestUrl` (when
-     * present) is returned as [ResolvedIngest.backupUrl] for failover.
+     * stream's primary ingest URL for [protocol] from the API, otherwise the SDK default for it
+     * ([net.bunny.api.BuildConfig.LIVE_RTMP_ENDPOINT] or
+     * [net.bunny.api.BuildConfig.LIVE_RTMPS_ENDPOINT]). The stream's backup ingest URL for
+     * [protocol] (when present) is returned as [ResolvedIngest.backupUrl] for failover.
      *
      * @return [BunnyResult.Ok] with the resolved [ResolvedIngest], or [BunnyResult.Err]. Two
      * failures are decided here rather than by the server and arrive as
@@ -43,6 +45,7 @@ internal interface RecordingRepository {
         libraryId: Long,
         streamId: String,
         ingestEndpoint: String? = null,
+        protocol: LiveIngestProtocol = LiveIngestProtocol.RTMP,
     ): BunnyResult<ResolvedIngest>
 
     /**

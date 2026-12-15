@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.bunny.api.error.fold
 import net.bunny.android.demo.App
+import net.bunny.android.demo.settings.BroadcastOptions
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
@@ -281,8 +282,8 @@ class LiveStreamEditorViewModel : ViewModel() {
         streamId: String?,
         request: LiveStreamCreateRequest,
         thumbnail: ThumbnailSource? = null,
-        // Client-side broadcast option (not a Bunny stream property), remembered locally per stream.
-        dualPublish: Boolean = false,
+        // Client-side broadcast options (not Bunny stream properties), remembered locally per stream.
+        broadcast: BroadcastOptions = BroadcastOptions(),
     ) {
         Log.d(TAG, "save id=$streamId request=$request thumbnail=${thumbnail?.let { it::class.simpleName }}")
         mutableUiState.update { it.copy(saving = true) }
@@ -298,7 +299,7 @@ class LiveStreamEditorViewModel : ViewModel() {
                             TAG,
                             "create ok — id=${created.id} hls=${created.playbackUrlHls}",
                         )
-                        App.di.dualPublishPreferences.setDualPublish(created.id, dualPublish)
+                        App.di.broadcastPreferences.set(created.id, broadcast)
                         // Thumbnail is best-effort: a failure here shouldn't hide the created
                         // stream, but it's surfaced as a non-fatal error over the summary screen.
                         val thumbError = thumbnail?.let { applyThumbnail(created.id, it) }
@@ -324,7 +325,7 @@ class LiveStreamEditorViewModel : ViewModel() {
                     },
                     onOk = { updated ->
                         Log.d(TAG, "update ok — status=${updated.status} end=${updated.scheduledEndTime}")
-                        App.di.dualPublishPreferences.setDualPublish(streamId, dualPublish)
+                        App.di.broadcastPreferences.set(streamId, broadcast)
                         val thumbError = thumbnail?.let { applyThumbnail(streamId, it) }
                         mutableUiState.update {
                             it.copy(saving = false, saved = thumbError == null, error = thumbError)

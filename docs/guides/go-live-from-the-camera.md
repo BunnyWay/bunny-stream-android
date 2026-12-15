@@ -97,6 +97,18 @@ binding.cameraUpload.streamDurationListener = object : RecordingDurationListener
 Setting `streamStateListener` also disables the SDK's built-in error dialogs, so you can show
 your own UI.
 
+## Encrypted ingest (RTMPS)
+
+```kotlin
+binding.cameraUpload.liveIngestProtocol = LiveIngestProtocol.RTMPS   // set BEFORE going live
+```
+
+Publishes over RTMP with TLS (`rtmps://`, port 443) instead of plain RTMP, so the video and the
+stream key are encrypted on the way to Bunny. The view takes the primary and backup RTMPS URLs from
+the stream, so failover, dual publish and key regeneration work the same as over RTMP. Plain RTMP
+stays the default. If you also set `liveIngestEndpoint`, the view publishes to that URL as given,
+so give it an `rtmps://` URL too.
+
 ## Dual publish
 
 ```kotlin

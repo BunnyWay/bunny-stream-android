@@ -53,6 +53,10 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   them without the rest of the stream, or, without a stream ID, for the library's auto-create
   stream key. Append the stream key to the RTMP and RTMPS URLs; the SRT URLs already carry it, so
   their `toString()` hides everything after the `?`.
+- The camera view can broadcast over RTMPS: set
+  `liveIngestProtocol = LiveIngestProtocol.RTMPS` before going live. The video and the stream key
+  are then encrypted on the way to Bunny (port 443), with the same primary/backup failover and dual
+  publish as over RTMP. Plain RTMP stays the default.
 
 ### Changed
 

@@ -93,6 +93,7 @@ import net.bunny.android.demo.player.BunnyPlayerComposable
 import net.bunny.android.demo.App
 import net.bunny.android.demo.R
 import net.bunny.android.demo.recording.GoLiveActivity
+import net.bunny.android.demo.settings.BroadcastOptions
 import net.bunny.android.demo.ui.AppState
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
@@ -205,7 +206,7 @@ fun LiveStreamEditorRoute(
             onPickThumbnailFromLibrary = { appState.navController.navigateToThumbnailPicker() },
             savedStateHandle = savedStateHandle,
             onBack = { appState.navController.popBackStack() },
-            onSubmit = { request, thumbnail, dual -> viewModel.save(streamId, request, thumbnail, dual) },
+            onSubmit = { request, thumbnail, broadcast -> viewModel.save(streamId, request, thumbnail, broadcast) },
         )
     }
 }
@@ -520,7 +521,7 @@ private fun LiveStreamEditorScreen(
     onPickThumbnailFromLibrary: () -> Unit,
     savedStateHandle: SavedStateHandle?,
     onBack: () -> Unit,
-    onSubmit: (LiveStreamCreateRequest, LiveStreamEditorViewModel.ThumbnailSource?, Boolean) -> Unit,
+    onSubmit: (LiveStreamCreateRequest, LiveStreamEditorViewModel.ThumbnailSource?, BroadcastOptions) -> Unit,
 ) {
     val context = LocalContext.current
     // Form state, re-seeded when the stream loads (edit mode). Uses rememberSaveable so it survives
@@ -567,11 +568,13 @@ private fun LiveStreamEditorScreen(
     var dvrWindow by rememberSaveable(initial) {
         mutableStateOf(initial?.dvrWindowSeconds?.let(::formatHms) ?: "12:00:00")
     }
-    // Client-side broadcast option (not a Bunny stream field): seeded from the per-stream local
-    // preference in edit mode, off for a new stream.
-    var dualPublish by rememberSaveable(initial) {
-        mutableStateOf(initial?.id?.let { App.di.dualPublishPreferences.isDualPublish(it) } ?: false)
+    // Client-side broadcast options (not Bunny stream fields): seeded from the per-stream local
+    // preferences in edit mode, off for a new stream.
+    val storedBroadcast = remember(initial) {
+        initial?.id?.let { App.di.broadcastPreferences.get(it) } ?: BroadcastOptions()
     }
+    var dualPublish by rememberSaveable(initial) { mutableStateOf(storedBroadcast.dualPublish) }
+    var rtmps by rememberSaveable(initial) { mutableStateOf(storedBroadcast.rtmps) }
     // Pre-stream trailer on/off. The trailer video itself is owned by the ViewModel ([trailer]);
     // this only toggles whether the form submits it. Seeded on from an existing trailer (edit mode).
     var trailerEnabled by rememberSaveable(initial) {
@@ -1015,6 +1018,16 @@ private fun LiveStreamEditorScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            SectionCard(title = stringResource(R.string.live_section_rtmps)) {
+                SwitchRow(
+                    label = stringResource(R.string.live_label_rtmps),
+                    checked = rtmps,
+                    subtitle = stringResource(R.string.live_subtitle_rtmps),
+                ) { rtmps = it }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             SectionCard(title = stringResource(R.string.live_section_dual_publish)) {
                 SwitchRow(
                     label = stringResource(R.string.live_label_dual_publish),
@@ -1063,7 +1076,7 @@ private fun LiveStreamEditorScreen(
                                 .takeIf { it.isNotEmpty() },
                         ),
                         thumbnail,
-                        dualPublish,
+                        BroadcastOptions(dualPublish = dualPublish, rtmps = rtmps),
                     )
                 },
                 enabled = canSubmit,
