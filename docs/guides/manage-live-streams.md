@@ -41,17 +41,74 @@ result.fold(
 The created stream carries everything a broadcaster needs: `streamKey`, `primaryIngestUrl`,
 `backupIngestUrl` and up to four restream outputs (`rtmpOutputs`).
 
+### Events and 24/7 channels
+
+`streamType` picks the kind of stream. Leave it null to use the library's default:
+
+| | `LiveStreamType.EVENT` (default) | `LiveStreamType.CHANNEL` (24/7) |
+|---|---|---|
+| Publishing duration | Limited | Unlimited |
+| VOD recording | Allowed | Never: `recordVod = true` is refused |
+| Scheduled start and end | At most 12 hours apart | No limit |
+| Publisher drops | Standard reconnect | Can reconnect with the same key for 12 hours |
+
+```kotlin
+repo.createLiveStream(
+    libraryId,
+    LiveStreamCreateRequest(
+        title = "Lobby cam",
+        streamType = LiveStreamType.CHANNEL,
+        autoStartOnIngestDetected = true, // go RUNNING as soon as the encoder sends video
+    ),
+)
+```
+
+The type can change only before the stream has ever started and while no encoder is connected.
+
+### Scheduled end
+
+`scheduledEndTime` stops a running stream by itself, a few seconds after the time is reached,
+through the normal stop (stop webhook, and a VOD when the stream records one). It must be in the
+future and after `scheduledStartTime`. A stream that has not gone live by then is left alone.
+
 ## List, read, update, delete
 
 ```kotlin
 repo.listLiveStreams(libraryId, page = 1, itemsPerPage = 20, search = "q&a")
 repo.getLiveStream(libraryId, streamId)
-// Update reuses the create request; only non-null fields are sent, the rest stays unchanged.
-repo.updateLiveStream(libraryId, streamId, LiveStreamCreateRequest(title = "New title"))
+repo.updateLiveStream(libraryId, streamId, LiveStreamPatch { title("New title") })
 repo.deleteLiveStream(libraryId, streamId)
 ```
 
 Deleting is permanent, but a recorded VOD survives the stream that produced it.
+
+### Update
+
+`updateLiveStream` takes a `LiveStreamPatch` and returns the updated stream. A field you don't set
+stays as stored. Setting one of the removable fields to `null` removes it:
+
+```kotlin
+repo.updateLiveStream(
+    libraryId,
+    streamId,
+    LiveStreamPatch {
+        scheduledEndTime("2026-08-01T20:30:00Z") // move the end, also while the stream is live
+        scheduledStartTime(null)                // stop auto-starting (also turns the countdown off)
+        description(null)                       // clear the description
+    },
+)
+```
+
+The removable fields are `description`, `collectionId`, `scheduledStartTime`, `scheduledEndTime`,
+`preStreamTrailerVideoId` and `outputs`. While a stream is `RUNNING` only the title, description
+and end time can change.
+
+When the server refuses a change, nothing is written and you get `BunnyError.Http` with status 400
+and the server's reason as `message`. Examples: "StreamType can only be changed before the live
+stream has started", or an event whose start and end are more than 12 hours apart.
+
+`updateLiveStream(libraryId, streamId, LiveStreamCreateRequest)` is deprecated. It still works
+(it now sends a patch of the non-null fields), but it can't remove a value.
 
 ## Start and stop
 

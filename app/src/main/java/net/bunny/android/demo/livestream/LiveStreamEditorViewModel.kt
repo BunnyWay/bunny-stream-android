@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -27,6 +29,9 @@ class LiveStreamEditorViewModel : ViewModel() {
 
     companion object {
         private const val TAG = "BunnyLive/EditorVM"
+
+        /** How often the editor re-reads the stream to notice it going live. */
+        private const val STATUS_REFRESH_MS = 5_000L
     }
 
     /** A thumbnail chosen in the editor, applied once the stream exists (post create/update). */
@@ -76,7 +81,18 @@ class LiveStreamEditorViewModel : ViewModel() {
     }
 
     data class UiState(
+        /** The stream as loaded; the form is seeded from it and the patch is the difference to it. */
         val stream: LiveStream? = null,
+        /**
+         * The stream as last re-read while the editor is open. It can go live meanwhile, and then
+         * the API only takes a new title, description or end time, so the form locks the rest.
+         */
+        val latest: LiveStream? = null,
+        /**
+         * Whether an encoder publishes to the stream, from its ingest status; null until read. The
+         * API fixes the type, DVR, recording and outputs then, even before the stream has started.
+         */
+        val encoderConnected: Boolean? = null,
         val loading: Boolean = false,
         val saving: Boolean = false,
         /** Set after a successful *update* — the editor pops back. */
@@ -127,12 +143,53 @@ class LiveStreamEditorViewModel : ViewModel() {
                         ?.let { TrailerState.Ready(it, deletable = false) }
                         ?: TrailerState.None
                     mutableUiState.update {
-                        it.copy(loading = false, stream = stream, trailer = trailer)
+                        it.copy(loading = false, stream = stream, latest = stream, trailer = trailer)
                     }
                     loadThumbnails(streamId)
+                    watchStatus(streamId)
                 },
             )
         }
+    }
+
+    /**
+     * Re-reads the edited stream and its ingest every few seconds, so the form sees an encoder
+     * connecting and the stream going live. Two loops, so a slow ingest read never holds up the
+     * stream re-read.
+     */
+    private fun watchStatus(streamId: String) {
+        viewModelScope.launch {
+            while (isActive) {
+                readEncoder(streamId)
+                delay(STATUS_REFRESH_MS)
+            }
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                delay(STATUS_REFRESH_MS)
+                repository.getLiveStream(libraryId, streamId).fold(
+                    onErr = { error -> Log.w(TAG, "status refresh failed: ${error.message}") },
+                    onOk = { latest ->
+                        if (latest.status != uiState.value.latest?.status) {
+                            Log.d(TAG, "status now ${latest.status}")
+                        }
+                        mutableUiState.update { it.copy(latest = latest) }
+                    },
+                )
+            }
+        }
+    }
+
+    /** Reads whether an encoder publishes to [streamId]; on a failed read the last answer stays. */
+    private suspend fun readEncoder(streamId: String) {
+        repository.getLiveStreamStatus(libraryId, streamId).fold(
+            onErr = { error -> Log.w(TAG, "ingest status failed: ${error.message}") },
+            onOk = { ingest ->
+                val connected = ingest.primaryLive || ingest.backupLive
+                if (connected != uiState.value.encoderConnected) Log.d(TAG, "encoder connected=$connected")
+                mutableUiState.update { it.copy(encoderConnected = connected) }
+            },
+        )
     }
 
     /**
@@ -214,8 +271,7 @@ class LiveStreamEditorViewModel : ViewModel() {
                     onOk = { created ->
                         Log.d(
                             TAG,
-                            "create ok — id=${created.id} streamKey=${created.streamKey} " +
-                                "hls=${created.playbackUrlHls}",
+                            "create ok — id=${created.id} hls=${created.playbackUrlHls}",
                         )
                         App.di.dualPublishPreferences.setDualPublish(created.id, dualPublish)
                         // Thumbnail is best-effort: a failure here shouldn't hide the created
@@ -227,13 +283,22 @@ class LiveStreamEditorViewModel : ViewModel() {
                     },
                 )
             } else {
-                repository.updateLiveStream(libraryId, streamId, request).fold(
+                // Only what the form changed, with emptied fields removed (see editPatch).
+                val stored = uiState.value.stream
+                if (stored == null) {
+                    mutableUiState.update { it.copy(saving = false, error = "The stream has not loaded yet") }
+                    return@launch
+                }
+                val lock = editLock(uiState.value.latest ?: stored, uiState.value.encoderConnected)
+                val patch = editPatch(stored, request, lock)
+                Log.d(TAG, "update patch=$patch")
+                repository.updateLiveStream(libraryId, streamId, patch).fold(
                     onErr = { error ->
                         Log.w(TAG, "update failed: ${error.message}")
                         mutableUiState.update { it.copy(saving = false, error = error.message) }
                     },
-                    onOk = {
-                        Log.d(TAG, "update ok")
+                    onOk = { updated ->
+                        Log.d(TAG, "update ok — status=${updated.status} end=${updated.scheduledEndTime}")
                         App.di.dualPublishPreferences.setDualPublish(streamId, dualPublish)
                         val thumbError = thumbnail?.let { applyThumbnail(streamId, it) }
                         mutableUiState.update {

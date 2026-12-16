@@ -31,8 +31,34 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   zone, as the `/play` endpoints return it.
 - `BunnyStreamConfig.defaultUserAgent()` returns the SDK's User-Agent (OS version, device model,
   device type and SDK version) without an SDK instance.
+- 24/7 live streams: `LiveStreamType.CHANNEL`, next to the default `LiveStreamType.EVENT`. Set it
+  with `LiveStreamCreateRequest.streamType` and read it from `LiveStream.streamType`. A channel has
+  no publishing time limit and no 12-hour limit on its schedule, but it can't record a VOD. A type
+  the SDK doesn't know yet reads as `EVENT`.
+- `LiveStreamCreateRequest.autoStartOnIngestDetected` and `LiveStream.autoStartOnIngestDetected`:
+  the stream goes live as soon as the encoder sends video, without a `startLiveStream` call.
+- `liveStreamRepository.updateLiveStream(libraryId, streamId, LiveStreamPatch)` changes only the
+  fields you set and returns the updated stream. Setting a field to `null` removes it, so you can
+  now clear a scheduled start or end time (also while the stream is live), a description, a
+  trailer or the outputs. When the server refuses a change, the error message is the server's
+  reason (for example the 12-hour limit for an event) instead of "Error: 400".
 
 ### Changed
+
+- `updateLiveStream(libraryId, streamId, LiveStreamCreateRequest)` is deprecated in favour of the
+  `LiveStreamPatch` version. It keeps working: it now sends the same non-null fields through the
+  API's `PATCH` call, because the `PUT` it used is deprecated in the Stream API.
+- `BunnyError.message` for an HTTP error now carries the server's reason when the response has one,
+  for example "The maximum of 3 concurrent live streams was reached. Stop or delete an existing live
+  stream before creating a new one." instead of "Client error : 429 Too Many Requests". Responses
+  without a reason, and 401, 403 and 404, keep the old wording.
+- Live stream outputs are sent and read as `outputs`, which replaced the deprecated `rtmpOutputs`
+  in the Stream API. `LiveStream.rtmpOutputs` and `LiveStreamCreateRequest.rtmpOutputs` keep their
+  names. Nothing to change in your app.
+- `toString()` of `LiveStream` and `RtmpOutput` shows `***` instead of the stream key, so logging a
+  stream, an output, a `LiveStreamCreateRequest` or a `LiveStreamPatch` no longer leaks keys. An
+  empty key (a stream created by publishing to a library key) still shows as empty. Equality and
+  the values you read are unchanged.
 
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.
@@ -55,6 +81,10 @@ All notable changes to Bunny Stream Android are documented in this file. The for
 - A player used without an SDK instance (no `BunnyStreamApi.initialize`) sent Media3's generic
   `BunnyStreamPlayer/<app version>` User-Agent on media requests, without the device model or the
   SDK version. It now sends the same User-Agent as an instance does.
+- The SDK's HTTP log (logcat tag `BunnyLive/HTTP`, written in release builds too) showed stream
+  keys from request and response bodies, for example when reading a live stream or saving its
+  outputs. Keys now show as `***`, and SRT URLs, which carry the key, show only their host and
+  port.
 - On a playback-only instance (no API key), VOD failed with "Source error" on libraries that block
   requests without a referrer. The player settings request to `/videos/{id}/play` went out without
   the `Referer` header the other `/play` calls send, so the server answered 401 and the player had

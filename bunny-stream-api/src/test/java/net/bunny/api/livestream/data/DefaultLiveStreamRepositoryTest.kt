@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import net.bunny.api.api.ManageLiveStreamsApi
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
+import net.bunny.api.livestream.domain.model.LiveStreamType
+import net.bunny.api.livestream.domain.model.RtmpOutput
 import net.bunny.api.model.LiveStreamStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -436,6 +438,9 @@ class DefaultLiveStreamRepositoryTest {
                 recordVod = true,
                 enableCountdown = true,
                 preStreamTrailerVideoId = "trailer",
+                rtmpOutputs = listOf(RtmpOutput("rtmp://out.example/live", "key")),
+                streamType = LiveStreamType.CHANNEL,
+                autoStartOnIngestDetected = true,
             )
             val dtoSlot = slot<GeneratedLiveStreamCreateRequest>()
             every {
@@ -457,34 +462,47 @@ class DefaultLiveStreamRepositoryTest {
             assertEquals(true, dto.recordVod)
             assertEquals(true, dto.enableCountdown)
             assertEquals("trailer", dto.preStreamTrailerVideoId)
+            // `outputs` replaced the deprecated `rtmpOutputs`, which is no longer sent.
+            assertEquals(listOf(GeneratedRtmpOutput(URI("rtmp://out.example/live"), "key")), dto.outputs)
+            assertNull(dto.rtmpOutputs)
+            assertEquals(1, dto.streamType)
+            assertEquals(true, dto.autoStartOnIngestDetected)
         }
 
-    @Test fun `updateLiveStream maps a 400 ClientException to a typed error`() =
+    @Test fun `createLiveStream leaves stream type and auto-start to the library default`() =
         runTest(dispatcher) {
-            // The official preview API uses PUT and signals validation failures with a 400
-            // (the HTTP-200-with-success=false quirk no longer applies to this endpoint).
-            every {
-                api.liveStreamUpdate(LIBRARY_ID, STREAM_ID, any())
-            } throws ClientException(message = "bad input", statusCode = 400)
+            val dtoSlot = slot<GeneratedLiveStreamCreateRequest>()
+            every { api.liveStreamCreate(LIBRARY_ID, capture(dtoSlot)) } returns liveStreamModel()
 
-            val result = repo.updateLiveStream(
-                LIBRARY_ID,
-                STREAM_ID,
-                LiveStreamCreateRequest(title = "x"),
-            )
-            assertTrue("Expected Err for HTTP 400", result is BunnyResult.Err)
+            repo.createLiveStream(LIBRARY_ID, LiveStreamCreateRequest(title = "t"))
+
+            assertNull(dtoSlot.captured.streamType)
+            assertNull(dtoSlot.captured.autoStartOnIngestDetected)
         }
 
-    @Test fun `updateLiveStream answers with Unit and discards the echoed model`() =
+    @Test fun `stream type, auto-start and outputs are read, falling back to rtmpOutputs`() =
         runTest(dispatcher) {
-            every {
-                api.liveStreamUpdate(LIBRARY_ID, STREAM_ID, any())
-            } returns liveStreamModel(guid = STREAM_ID)
-
-            val result = repo.updateLiveStream(
-                LIBRARY_ID, STREAM_ID, LiveStreamCreateRequest(title = "x"),
+            every { api.liveStreamGetByStreamId(LIBRARY_ID, "channel") } returns liveStreamModel(
+                guid = "channel",
+                streamType = 1,
+                autoStartOnIngestDetected = true,
+                outputs = listOf(GeneratedRtmpOutput(URI("rtmp://new.example/live"), "k1")),
+                rtmpOutputs = listOf(GeneratedRtmpOutput(URI("rtmp://old.example/live"), "k0")),
             )
-            assertEquals(BunnyResult.Ok(Unit), result)
+            every { api.liveStreamGetByStreamId(LIBRARY_ID, "old") } returns liveStreamModel(
+                guid = "old",
+                rtmpOutputs = listOf(GeneratedRtmpOutput(URI("rtmp://old.example/live"), "k0")),
+            )
+
+            val channel = (repo.getLiveStream(LIBRARY_ID, "channel") as BunnyResult.Ok).value
+            val old = (repo.getLiveStream(LIBRARY_ID, "old") as BunnyResult.Ok).value
+
+            assertEquals(LiveStreamType.CHANNEL, channel.streamType)
+            assertEquals(true, channel.autoStartOnIngestDetected)
+            assertEquals(listOf(RtmpOutput("rtmp://new.example/live", "k1")), channel.rtmpOutputs)
+            assertEquals(LiveStreamType.EVENT, old.streamType)
+            assertNull(old.autoStartOnIngestDetected)
+            assertEquals(listOf(RtmpOutput("rtmp://old.example/live", "k0")), old.rtmpOutputs)
         }
 
     @Test fun `startLiveStream maps the returned model to domain`() = runTest(dispatcher) {
@@ -645,6 +663,9 @@ class DefaultLiveStreamRepositoryTest {
         playbackUrlHls: String? = null,
         rtmpOutputs: List<GeneratedRtmpOutput>? = null,
         ingestEndpoints: IngestEndpoints? = null,
+        streamType: Int? = null,
+        autoStartOnIngestDetected: Boolean? = null,
+        outputs: List<GeneratedRtmpOutput>? = null,
     ): LiveStreamModel = LiveStreamModel(
         guid = guid,
         title = title,
@@ -657,6 +678,9 @@ class DefaultLiveStreamRepositoryTest {
         playbackUrlHls = playbackUrlHls,
         rtmpOutputs = rtmpOutputs,
         ingestEndpoints = ingestEndpoints,
+        streamType = streamType,
+        autoStartOnIngestDetected = autoStartOnIngestDetected,
+        outputs = outputs,
     )
 
     private companion object {

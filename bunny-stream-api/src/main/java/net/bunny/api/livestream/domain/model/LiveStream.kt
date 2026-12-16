@@ -44,7 +44,33 @@ data class LiveStream(
     val primaryIngestUrl: String?,
     /** Backup RTMP ingest URL, used for failover when the primary is unavailable. */
     val backupIngestUrl: String?,
-)
+    /** Whether this is a one-off [LiveStreamType.EVENT] or a 24/7 [LiveStreamType.CHANNEL]. */
+    val streamType: LiveStreamType = LiveStreamType.EVENT,
+    /**
+     * Whether the stream goes `RUNNING` as soon as the encoder sends media (unless a scheduled
+     * start is still ahead), instead of waiting for
+     * [net.bunny.api.livestream.domain.LiveStreamRepository.startLiveStream].
+     * Null when the response did not carry it.
+     */
+    val autoStartOnIngestDetected: Boolean? = null,
+) {
+    /** Like the generated one, but with [streamKey] hidden, so logging a stream never leaks its key. */
+    override fun toString(): String =
+        "LiveStream(id=$id, videoLibraryId=$videoLibraryId, title=$title, description=$description, " +
+            "category=$category, collectionId=$collectionId, isPublic=$isPublic, status=$status, " +
+            "dateCreated=$dateCreated, scheduledStartTime=$scheduledStartTime, " +
+            "scheduledEndTime=$scheduledEndTime, startedAt=$startedAt, endedAt=$endedAt, " +
+            "durationSeconds=$durationSeconds, streamKey=${streamKey.redacted()}, " +
+            "playbackUrlHls=$playbackUrlHls, dvrEnabled=$dvrEnabled, dvrWindowSeconds=$dvrWindowSeconds, " +
+            "recordVod=$recordVod, availableResolutions=$availableResolutions, width=$width, " +
+            "height=$height, framerate=$framerate, ingestRegion=$ingestRegion, " +
+            "peakConcurrentViewers=$peakConcurrentViewers, totalViewerSeconds=$totalViewerSeconds, " +
+            "thumbnailFileName=$thumbnailFileName, thumbnailUpdatedAt=$thumbnailUpdatedAt, " +
+            "enableCountdown=$enableCountdown, rtmpOutputs=$rtmpOutputs, " +
+            "preStreamTrailerVideoId=$preStreamTrailerVideoId, primaryIngestUrl=$primaryIngestUrl, " +
+            "backupIngestUrl=$backupIngestUrl, streamType=$streamType, " +
+            "autoStartOnIngestDetected=$autoStartOnIngestDetected)"
+}
 
 /**
  * Optional RTMP forwarding endpoint that the incoming live stream is relayed to.
@@ -52,7 +78,13 @@ data class LiveStream(
 data class RtmpOutput(
     val endpoint: String?,
     val streamKey: String?,
-)
+) {
+    /** Hides [streamKey], so logging an output (or a request or patch holding one) never leaks it. */
+    override fun toString(): String = "RtmpOutput(endpoint=$endpoint, streamKey=${streamKey.redacted()})"
+}
+
+/** What `toString()` shows instead of a stream key: `null`, `""` or `***`. */
+private fun String?.redacted(): String? = this?.let { if (it.isEmpty()) "" else "***" }
 
 /**
  * A generated thumbnail for a live stream, returned by the Get Thumbnails endpoint

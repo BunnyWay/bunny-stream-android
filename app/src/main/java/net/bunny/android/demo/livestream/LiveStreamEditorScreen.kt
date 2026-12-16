@@ -97,6 +97,7 @@ import net.bunny.android.demo.ui.AppState
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
+import net.bunny.api.livestream.domain.model.LiveStreamType
 import net.bunny.api.livestream.domain.model.RtmpOutput
 import net.bunny.api.model.LiveStreamStatus
 import java.time.Instant
@@ -190,6 +191,8 @@ fun LiveStreamEditorRoute(
             loading = uiState.loading,
             saving = uiState.saving,
             initial = uiState.stream,
+            latest = uiState.latest,
+            encoderConnected = uiState.encoderConnected,
             trailer = uiState.trailer,
             onUploadTrailer = viewModel::uploadTrailer,
             onDeleteTrailer = viewModel::deleteTrailer,
@@ -428,6 +431,10 @@ private fun LiveStreamEditorScreen(
     loading: Boolean,
     saving: Boolean,
     initial: LiveStream?,
+    /** The stream as last re-read; it may have gone live since [initial] was loaded. */
+    latest: LiveStream?,
+    /** Whether an encoder publishes to the stream; null until its ingest status has been read. */
+    encoderConnected: Boolean?,
     trailer: LiveStreamEditorViewModel.TrailerState,
     onUploadTrailer: (Uri) -> Unit,
     onDeleteTrailer: () -> Unit,
@@ -451,6 +458,21 @@ private fun LiveStreamEditorScreen(
     val collectionId by rememberSaveable(initial) { mutableStateOf(initial?.collectionId.orEmpty()) }
     var isPublic by rememberSaveable(initial) { mutableStateOf(initial?.isPublic ?: true) }
     var recordVod by rememberSaveable(initial) { mutableStateOf(initial?.recordVod ?: false) }
+    var channel by rememberSaveable(initial) { mutableStateOf(initial?.streamType == LiveStreamType.CHANNEL) }
+    var autoStart by rememberSaveable(initial) { mutableStateOf(initial?.autoStartOnIngestDetected ?: false) }
+    // What the API lets change: the type only before the stream has ever started. Once an encoder
+    // is connected, the type, DVR, recording and outputs are fixed, even before the stream starts.
+    // While it runs, only the title, the description and the end time (which can be moved or
+    // cleared while live). Judged on the latest reads, since an encoder can connect and the stream
+    // can go live while the editor is open.
+    val current = latest ?: initial
+    val lock = editLock(current, encoderConnected)
+    val running = lock == EditLock.RUNNING
+    val encoderLocked = lock != EditLock.NONE
+    val typeLocked = encoderLocked || current != null && (
+        current.startedAt != null ||
+            current.status !in setOf(LiveStreamStatus.CREATED, LiveStreamStatus.SCHEDULED)
+        )
     var enableCountdown by rememberSaveable(initial) { mutableStateOf(initial?.enableCountdown ?: false) }
     var scheduleEnabled by rememberSaveable(initial) {
         mutableStateOf(!initial?.scheduledStartTime.isNullOrBlank())
@@ -480,7 +502,14 @@ private fun LiveStreamEditorScreen(
     var trailerEnabled by rememberSaveable(initial) {
         mutableStateOf(!initial?.preStreamTrailerVideoId.isNullOrBlank())
     }
-    val trailerVideoId = (trailer as? LiveStreamEditorViewModel.TrailerState.Ready)?.videoId
+    // An upload that is still running or has failed is not a choice yet: like the iOS demo, the
+    // trailer only changes once a new one is ready, so until then the stored one is kept.
+    val trailerVideoId = when (trailer) {
+        is LiveStreamEditorViewModel.TrailerState.Ready -> trailer.videoId
+        is LiveStreamEditorViewModel.TrailerState.Uploading,
+        is LiveStreamEditorViewModel.TrailerState.Failed -> initial?.preStreamTrailerVideoId?.takeIf { it.isNotBlank() }
+        LiveStreamEditorViewModel.TrailerState.None -> null
+    }
 
     val pickTrailer = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -533,7 +562,8 @@ private fun LiveStreamEditorScreen(
     )
 
     val dvrWindowSeconds = parseHms(dvrWindow)
-    val dvrWindowError = dvrEnabled && dvrWindowSeconds == null
+    // A locked DVR is not sent, so a missing window must not block saving the fields that can change.
+    val dvrWindowError = !encoderLocked && dvrEnabled && dvrWindowSeconds == null
     val canSubmit = title.isNotBlank() && !dvrWindowError && !saving && !loading
 
     Scaffold(
@@ -604,28 +634,62 @@ private fun LiveStreamEditorScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                SwitchRow(stringResource(R.string.live_label_public), isPublic) { isPublic = it }
+                if (encoderLocked) {
+                    Text(
+                        text = stringResource(
+                            if (running) R.string.live_note_running_locked else R.string.live_note_encoder_locked,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                SwitchRow(stringResource(R.string.live_label_public), isPublic, enabled = !running) { isPublic = it }
+                SwitchRow(
+                    label = stringResource(R.string.live_label_channel),
+                    subtitle = stringResource(
+                        if (typeLocked) R.string.live_subtitle_channel_locked else R.string.live_subtitle_channel,
+                    ),
+                    checked = channel,
+                    enabled = !typeLocked,
+                ) {
+                    channel = it
+                    // A 24/7 channel never records a VOD; the API refuses the combination.
+                    if (it) recordVod = false
+                }
                 SwitchRow(
                     label = stringResource(R.string.live_label_video_on_demand),
-                    subtitle = stringResource(R.string.live_subtitle_video_on_demand),
-                    checked = recordVod,
+                    subtitle = stringResource(
+                        if (channel) R.string.live_subtitle_video_on_demand_channel else R.string.live_subtitle_video_on_demand,
+                    ),
+                    checked = recordVod && !channel,
+                    enabled = !channel && !encoderLocked,
                 ) { recordVod = it }
+                SwitchRow(
+                    label = stringResource(R.string.live_label_auto_start),
+                    subtitle = stringResource(R.string.live_subtitle_auto_start),
+                    checked = autoStart,
+                    enabled = !running,
+                ) { autoStart = it }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
             SectionCard(title = stringResource(R.string.live_section_schedule)) {
-                SwitchRow(
-                    label = stringResource(R.string.live_label_schedule_start),
-                    subtitle = stringResource(R.string.live_subtitle_schedule_start),
-                    checked = scheduleEnabled,
-                ) { scheduleEnabled = it }
-                if (scheduleEnabled) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TimeZonePickerField(
-                        zone = scheduleZone,
-                        onZoneChange = { scheduleZoneId = it.id },
-                    )
+                TimeZonePickerField(
+                    zone = scheduleZone,
+                    onZoneChange = { scheduleZoneId = it.id },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                // The start can't change while the stream runs, so the switch is hidden then.
+                if (!running) {
+                    SwitchRow(
+                        label = stringResource(R.string.live_label_schedule_start),
+                        subtitle = stringResource(R.string.live_subtitle_schedule_start),
+                        checked = scheduleEnabled,
+                    ) { scheduleEnabled = it }
+                }
+                if (scheduleEnabled && !running) {
                     Spacer(modifier = Modifier.height(8.dp))
                     DateTimePickerField(
                         label = stringResource(R.string.live_label_scheduled_start),
@@ -634,20 +698,30 @@ private fun LiveStreamEditorScreen(
                         zone = scheduleZone,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    DateTimePickerField(
-                        label = stringResource(R.string.live_label_scheduled_end),
-                        isoValue = scheduledEnd,
-                        onIsoChange = { scheduledEnd = it },
-                        zone = scheduleZone,
-                        clearable = true,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
                     SwitchRow(
                         label = stringResource(R.string.live_label_enable_countdown),
                         subtitle = stringResource(R.string.live_subtitle_enable_countdown),
                         checked = enableCountdown,
                     ) { enableCountdown = it }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                // Independent of the start: the stream stops by itself at this time, and the end
+                // can be moved or cleared while it is live.
+                DateTimePickerField(
+                    label = stringResource(R.string.live_label_scheduled_end),
+                    isoValue = scheduledEnd,
+                    onIsoChange = { scheduledEnd = it },
+                    zone = scheduleZone,
+                    clearable = true,
+                )
+                Text(
+                    text = stringResource(
+                        if (channel) R.string.live_hint_scheduled_end_channel else R.string.live_hint_scheduled_end_event,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -657,12 +731,14 @@ private fun LiveStreamEditorScreen(
                     label = stringResource(R.string.live_label_dvr),
                     subtitle = stringResource(R.string.live_subtitle_dvr),
                     checked = dvrEnabled,
+                    enabled = !encoderLocked,
                 ) { dvrEnabled = it }
                 if (dvrEnabled) {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = dvrWindow,
                         onValueChange = { dvrWindow = it },
+                        enabled = !encoderLocked,
                         label = { Text(stringResource(R.string.live_label_dvr_timeframe)) },
                         placeholder = { Text(stringResource(R.string.live_placeholder_dvr_timeframe)) },
                         singleLine = true,
@@ -682,12 +758,14 @@ private fun LiveStreamEditorScreen(
                     label = stringResource(R.string.live_section_trailer),
                     subtitle = stringResource(R.string.live_subtitle_trailer),
                     checked = trailerEnabled,
+                    enabled = !running,
                 ) { trailerEnabled = it }
 
                 if (trailerEnabled) {
                     Spacer(modifier = Modifier.height(8.dp))
                     TrailerControl(
                         trailer = trailer,
+                        enabled = !running,
                         onPickUpload = {
                             pickTrailer.launch(
                                 PickVisualMediaRequest(
@@ -804,6 +882,7 @@ private fun LiveStreamEditorScreen(
                     OutlinedTextField(
                         value = output.url,
                         onValueChange = { rtmpOutputs[index] = output.copy(url = it) },
+                        enabled = !encoderLocked,
                         label = { Text(stringResource(R.string.live_label_stream_url)) },
                         placeholder = { Text(stringResource(R.string.live_placeholder_rtmp_url)) },
                         singleLine = true,
@@ -813,6 +892,7 @@ private fun LiveStreamEditorScreen(
                     OutlinedTextField(
                         value = output.key,
                         onValueChange = { rtmpOutputs[index] = output.copy(key = it) },
+                        enabled = !encoderLocked,
                         label = { Text(stringResource(R.string.live_label_rtmp_stream_key)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -821,7 +901,7 @@ private fun LiveStreamEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
-                        TextButton(onClick = { rtmpOutputs.removeAt(index) }) {
+                        TextButton(onClick = { rtmpOutputs.removeAt(index) }, enabled = !encoderLocked) {
                             Text(stringResource(R.string.button_remove))
                         }
                     }
@@ -831,6 +911,7 @@ private fun LiveStreamEditorScreen(
                 if (rtmpOutputs.size < MAX_LIVE_OUTPUTS) {
                     OutlinedButton(
                         onClick = { rtmpOutputs.add(RtmpOutputDraft("", "")) },
+                        enabled = !encoderLocked,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(stringResource(R.string.live_button_add_live_output))
@@ -871,11 +952,12 @@ private fun LiveStreamEditorScreen(
                             isPublic = isPublic,
                             scheduledStartTime = scheduledStart.trim()
                                 .takeIf { scheduleEnabled && it.isNotEmpty() },
-                            scheduledEndTime = scheduledEnd.trim()
-                                .takeIf { scheduleEnabled && it.isNotEmpty() },
+                            scheduledEndTime = scheduledEnd.trim().takeIf { it.isNotEmpty() },
                             dvrEnabled = dvrEnabled,
                             dvrWindowSeconds = if (dvrEnabled) dvrWindowSeconds else null,
-                            recordVod = recordVod,
+                            recordVod = recordVod && !channel,
+                            streamType = if (channel) LiveStreamType.CHANNEL else LiveStreamType.EVENT,
+                            autoStartOnIngestDetected = autoStart,
                             enableCountdown = if (scheduleEnabled) enableCountdown else null,
                             preStreamTrailerVideoId = trailerVideoId?.takeIf { trailerEnabled },
                             rtmpOutputs = rtmpOutputs
@@ -942,12 +1024,13 @@ private fun SwitchRow(
     label: String,
     checked: Boolean,
     subtitle: String? = null,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -961,7 +1044,7 @@ private fun SwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -983,6 +1066,7 @@ private fun SwitchRow(
 @Composable
 private fun TrailerControl(
     trailer: LiveStreamEditorViewModel.TrailerState,
+    enabled: Boolean,
     onPickUpload: () -> Unit,
     onPickFromLibrary: () -> Unit,
     onDelete: () -> Unit,
@@ -999,11 +1083,11 @@ private fun TrailerControl(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
             }
-            Button(onClick = onPickUpload, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onPickUpload, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.live_button_upload_trailer))
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onPickFromLibrary, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onPickFromLibrary, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.live_button_choose_from_library))
             }
         }
@@ -1037,13 +1121,13 @@ private fun TrailerControl(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(onClick = onPickFromLibrary, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = onPickFromLibrary, enabled = enabled, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.live_button_replace))
                 }
                 if (trailer.deletable) {
-                    TextButton(onClick = onDelete) { Text(stringResource(R.string.dialog_button_delete)) }
+                    TextButton(onClick = onDelete, enabled = enabled) { Text(stringResource(R.string.dialog_button_delete)) }
                 } else {
-                    TextButton(onClick = onClear) { Text(stringResource(R.string.button_remove)) }
+                    TextButton(onClick = onClear, enabled = enabled) { Text(stringResource(R.string.button_remove)) }
                 }
             }
         }

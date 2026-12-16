@@ -1,10 +1,12 @@
 package net.bunny.api.livestream.domain
 
+import net.bunny.api.error.BunnyError
 import net.bunny.api.error.BunnyResult
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamIngestStatus
 import net.bunny.api.livestream.domain.model.LiveStreamList
+import net.bunny.api.livestream.domain.model.LiveStreamPatch
 import net.bunny.api.livestream.domain.model.LiveStreamPlayData
 import net.bunny.api.livestream.domain.model.LiveStreamThumbnail
 
@@ -98,9 +100,33 @@ interface LiveStreamRepository {
     ): BunnyResult<LiveStream>
 
     /**
-     * Updates an existing live stream. Only non-null fields in [request] are sent to the server;
-     * the API treats missing fields as "leave unchanged".
+     * Changes the fields set in [patch] and leaves the rest as stored; a field set to `null` is
+     * removed (see [LiveStreamPatch] for what can change when). Returns the updated stream.
+     *
+     * A refused change, such as an Event longer than 12 hours or a stream type change after the
+     * stream has started, is a [net.bunny.api.error.BunnyError.Http] with status 400 and the
+     * server's reason as its message.
+     *
+     * The default implementation fails with [net.bunny.api.error.BunnyError.InvalidState], so a
+     * custom implementation of this interface written before this method existed still compiles.
      */
+    suspend fun updateLiveStream(
+        libraryId: Long,
+        streamId: String,
+        patch: LiveStreamPatch,
+    ): BunnyResult<LiveStream> = BunnyResult.Err(
+        BunnyError.InvalidState("updateLiveStream(patch) is not implemented by ${this::class.simpleName}"),
+    )
+
+    /**
+     * Updates an existing live stream. Only non-null fields in [request] are sent to the server;
+     * the API treats missing fields as "leave unchanged", so this cannot remove a value such as a
+     * scheduled start or end time.
+     */
+    @Deprecated(
+        "Use updateLiveStream(libraryId, streamId, LiveStreamPatch), which can also remove values " +
+            "and returns the updated stream.",
+    )
     suspend fun updateLiveStream(
         libraryId: Long,
         streamId: String,
