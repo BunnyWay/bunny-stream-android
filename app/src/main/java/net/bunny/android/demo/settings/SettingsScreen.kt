@@ -1,6 +1,7 @@
 package net.bunny.android.demo.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -32,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,6 +60,8 @@ fun SettingsRoute(
     }
     var tokenAuthKey by remember { mutableStateOf(viewModel.tokenAuthKey) }
     var vastTagOverride by remember { mutableStateOf(viewModel.vastTagOverride) }
+    var cmcdEventMode by remember { mutableStateOf(viewModel.cmcdEventMode) }
+    var cmcdEventEndpoint by remember { mutableStateOf(viewModel.cmcdEventEndpoint) }
 
     val state = viewModel.state
 
@@ -85,7 +90,23 @@ fun SettingsRoute(
         },
         vastTagOverride = vastTagOverride,
         onVastTagOverrideUpdated = { vastTagOverride = it },
-        onSaveClicked = { viewModel.saveAndVerify(accessKey, libraryId, tokenAuthKey, vastTagOverride) },
+        cmcdEventMode = cmcdEventMode,
+        onCmcdEventModeUpdated = { cmcdEventMode = it },
+        cmcdEventEndpoint = cmcdEventEndpoint,
+        onCmcdEventEndpointUpdated = {
+            cmcdEventEndpoint = it
+            viewModel.dismissError()
+        },
+        onSaveClicked = {
+            viewModel.saveAndVerify(
+                accessKey,
+                libraryId,
+                tokenAuthKey,
+                vastTagOverride,
+                cmcdEventMode,
+                cmcdEventEndpoint,
+            )
+        },
         checking = state == SettingsState.Checking,
         errorMessage = (state as? SettingsState.Failed)?.message,
     )
@@ -104,6 +125,10 @@ private fun SettingsScreen(
     onTokenAuthKeyUpdated: (String) -> Unit = {},
     vastTagOverride: String = "",
     onVastTagOverrideUpdated: (String) -> Unit = {},
+    cmcdEventMode: Boolean = false,
+    onCmcdEventModeUpdated: (Boolean) -> Unit = {},
+    cmcdEventEndpoint: String = "",
+    onCmcdEventEndpointUpdated: (String) -> Unit = {},
     onSaveClicked: () -> Unit,
     checking: Boolean = false,
     errorMessage: String? = null,
@@ -196,6 +221,42 @@ private fun SettingsScreen(
                     )
                 },
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("CMCD event mode", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Sends CMCD v2 beacons (player state, heartbeats, errors) to Bunny's " +
+                            "analytics collector.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = cmcdEventMode, onCheckedChange = onCmcdEventModeUpdated)
+            }
+
+            if (cmcdEventMode) {
+                OutlinedTextField(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    value = cmcdEventEndpoint,
+                    onValueChange = onCmcdEventEndpointUpdated,
+                    singleLine = true,
+                    label = { Text("CMCD collector URL (optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    supportingText = {
+                        Text(
+                            "Leave empty for Bunny's production collector. Paste a staging " +
+                                "collector URL to test against it; the pull zone is added for you."
+                        )
+                    },
+                )
+            }
 
             if (errorMessage != null) {
                 Text(

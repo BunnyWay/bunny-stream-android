@@ -50,6 +50,12 @@ class SettingsViewModel : ViewModel() {
     var vastTagOverride by mutableStateOf(prefs.vastTagOverride)
         private set
 
+    var cmcdEventMode by mutableStateOf(prefs.cmcdEventMode)
+        private set
+
+    var cmcdEventEndpoint by mutableStateOf(prefs.cmcdEventEndpoint)
+        private set
+
     var state by mutableStateOf<SettingsState>(SettingsState.Idle)
         private set
 
@@ -70,10 +76,25 @@ class SettingsViewModel : ViewModel() {
         rawLibraryId: String,
         rawTokenAuthKey: String,
         rawVastTagOverride: String = vastTagOverride,
+        rawCmcdEventMode: Boolean = cmcdEventMode,
+        rawCmcdEventEndpoint: String = cmcdEventEndpoint,
     ) {
-        // Not a credential, nothing to verify: kept even when the check below fails.
+        val endpoint = rawCmcdEventEndpoint.trim()
+        if (endpoint.isNotEmpty() &&
+            !endpoint.startsWith("https://", ignoreCase = true) &&
+            !endpoint.startsWith("http://", ignoreCase = true)
+        ) {
+            state = SettingsState.Failed("The CMCD collector URL must start with https:// (or leave it empty).")
+            return
+        }
+        // Not credentials, nothing to verify: kept even when the check below fails. They apply
+        // when the SDK is set up again, which a successful save does.
         vastTagOverride = rawVastTagOverride.trim()
         App.di.localPrefs.vastTagOverride = vastTagOverride
+        cmcdEventMode = rawCmcdEventMode
+        cmcdEventEndpoint = endpoint
+        App.di.localPrefs.cmcdEventMode = cmcdEventMode
+        App.di.localPrefs.cmcdEventEndpoint = cmcdEventEndpoint
         val key = rawAccessKey.trim()
         val library = rawLibraryId.trim().toLongOrDefault(-1)
         val tokenKey = rawTokenAuthKey.trim()

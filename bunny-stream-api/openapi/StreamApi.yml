@@ -2972,6 +2972,11 @@ components:
           type: integer
           format: int32
           nullable: true
+        pullZoneId:
+          type: integer
+          description: Id of the library's pull zone. Bunny's CMCD collector files event-mode beacons under it.
+          format: int64
+          nullable: true
         rememberPlayerPosition:
           type: boolean
         enableCompactControls:
@@ -3593,6 +3598,11 @@ components:
         zoneTier:
           type: integer
           format: int32
+          nullable: true
+        pullZoneId:
+          type: integer
+          description: Id of the library's pull zone. Bunny's CMCD collector files event-mode beacons under it.
+          format: int64
           nullable: true
         isPlayable:
           type: boolean
