@@ -31,6 +31,7 @@
 | **playbackSpeeds** | **kotlin.String** |  |  [optional] |
 | **widevineMinClientSecurityLevel** | **kotlin.Int** |  |  [optional] |
 | **zoneTier** | **kotlin.Int** |  |  [optional] |
+| **pullZoneId** | **kotlin.Long** | Id of the library&#39;s pull zone. Bunny&#39;s CMCD collector files event-mode beacons under it. |  [optional] |
 | **isPlayable** | **kotlin.Boolean** | Determines if the video is currently playable using either playlist or original source. |  [optional] |
 | **isPlaylistPlayable** | **kotlin.Boolean** | Determines if the HLS playlist is currently playable. |  [optional] |
 | **preferredPlaybackSource** | [**net.bunny.api.model.VideoPlaybackSource**](net.bunny.api.model.VideoPlaybackSource.md) | Preferred playback source for the current video state. |  [optional] |

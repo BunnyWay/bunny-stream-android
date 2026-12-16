@@ -24,7 +24,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -36,15 +35,30 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.ima.ImaAdsLoader
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import com.google.ads.interactivemedia.v3.api.AdErrorEvent
 import com.google.ads.interactivemedia.v3.api.AdEvent
 import com.google.ads.interactivemedia.v3.api.ImaSdkFactory
 import net.bunny.bunnystreamplayer.ads.adTagUrlOrNull
+import net.bunny.bunnystreamplayer.cmcd.CmcdBeacons
+import net.bunny.bunnystreamplayer.cmcd.CmcdBeaconSender
+import net.bunny.bunnystreamplayer.cmcd.CmcdEventContext
+import net.bunny.bunnystreamplayer.cmcd.CmcdEventReporter
+import net.bunny.bunnystreamplayer.cmcd.cmcdEventSink
+import net.bunny.bunnystreamplayer.cmcd.CmcdPendingSessions
+import net.bunny.bunnystreamplayer.cmcd.CmcdPlaybackObserver
 import net.bunny.bunnystreamplayer.cmcd.CmcdPlayerSnapshot
+import net.bunny.bunnystreamplayer.cmcd.CmcdPlayState
 import net.bunny.bunnystreamplayer.cmcd.CmcdResolver
+import net.bunny.bunnystreamplayer.cmcd.CmcdPlaylistDataSource
+import net.bunny.bunnystreamplayer.cmcd.CmcdSegmentIndex
 import net.bunny.bunnystreamplayer.cmcd.CmcdSession
+import net.bunny.bunnystreamplayer.cmcd.CmcdStateTracker
 import net.bunny.bunnystreamplayer.cmcd.CmcdStreamType
+import net.bunny.bunnystreamplayer.cmcd.eventEndpointOrNull
+import net.bunny.api.CmcdConfig
+import java.util.UUID
 import com.google.android.gms.cast.framework.CastState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +68,7 @@ import net.bunny.bunnystreamplayer.ui.widget.BunnyPlayerView
 import net.bunny.player.R
 import net.bunny.api.BunnyCdn
 import net.bunny.api.BunnyStreamApi
+import net.bunny.api.BunnyStreamConfig
 import net.bunny.api.playback.DefaultPlaybackPositionManager
 import net.bunny.api.playback.PlaybackPosition
 import net.bunny.api.playback.PlaybackPositionManager
@@ -103,6 +118,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
 
         private const val SEEK_SKIP_MILLIS = 10 * 1000
         private const val THUMBNAILS_PER_IMAGE = 36
+        private const val BITS_PER_KILOBIT = 1_000L
+
+        /** How far down an error's causes to look for the HTTP status behind it. */
+        private const val MAX_CAUSE_DEPTH = 8
 
         @Volatile
         private var instance: BunnyPlayer? = null
@@ -148,17 +167,54 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     private var autoSaveJob: Job? = null
     private val autoSaveInterval = 10_000L // 10 seconds
 
-    // CMCD (CTA-5004 v2) telemetry — always attached as a ?CMCD= query param (internal SDK logic,
-    // no integrator toggle, mirroring iOS's fixed-transport design). Only the stream type varies per
-    // playback (VOD -> st=v, live -> st=l/e), set by the caller. The buffer snapshot is refreshed on
-    // the main thread by cmcdSnapshotJob and read (via @Volatile) from the ExoPlayer loader threads.
+    // CMCD (CTA-5004) telemetry: request mode, always attached as a v1 ?CMCD= query param (internal
+    // SDK logic, no integrator toggle, mirroring iOS's fixed-transport design). Only the stream type
+    // varies per playback (VOD -> st=v, live -> st=l/e), set by the caller. The player snapshot is
+    // refreshed on the main thread by cmcdSnapshotJob and read (via @Volatile) from the ExoPlayer
+    // loader threads.
     @Volatile
     private var cmcdStreamType: CmcdStreamType = CmcdStreamType.VOD
+
+    /** The CMCD `cid` of the next playback when it is not the video id. See [setCmcdStreamType]. */
     @Volatile
-    private var cmcdBufferLengthMs: Long = 0L
+    private var cmcdContentIdOverride: String? = null
+
+    /** The CMCD `sid` of the next playback when its screen owns one. See [setCmcdStreamType]. */
     @Volatile
-    private var cmcdBufferStarved: Boolean = false
+    private var cmcdScreenSessionId: String? = null
+    @Volatile
+    private var cmcdSnapshot: CmcdPlayerSnapshot = CmcdPlayerSnapshot()
     private var cmcdSnapshotJob: Job? = null
+
+    /** The CMCD session of the current playback; its `sid` is shared by every CMCD transport. */
+    internal var cmcdSession: CmcdSession? = null
+        private set
+
+    /** CMCD `sta`/`bc` source of the current playback: event mode's states, request mode's `bs`. */
+    internal var cmcdStateTracker: CmcdStateTracker? = null
+        private set
+
+    /** CMCD v2 event-mode records of the current playback. */
+    internal var cmcdEventReporter: CmcdEventReporter? = null
+        private set
+    private var cmcdPlaybackObserver: CmcdPlaybackObserver? = null
+    private var cmcdIntervalJob: Job? = null
+
+    /** What this player pointed [cmcdEventReporter] at, so it only detaches its own context. */
+    private var cmcdReporterContext: (() -> CmcdEventContext)? = null
+
+    /** CMCD settings of the current playback, from the instance the view plays from. */
+    private var cmcdConfig: CmcdConfig = CmcdConfig()
+
+    /** Beacon sender of the current playback; null while event mode is off. */
+    private var cmcdSender: CmcdBeaconSender? = null
+
+    /** User-Agent of the current playback's media requests, reused for beacons. */
+    private var cmcdUserAgent: String? = null
+
+    // Throughput estimate behind CMCD `mtp`. The same instance is handed to the ExoPlayer, so the
+    // value is the one adaptive track selection works from.
+    private val bandwidthMeter by lazy { DefaultBandwidthMeter.getSingletonInstance(appContext) }
     private val cmcdSnapshotInterval = 1_000L // 1 second
     private var chapters = listOf<Chapter>()
         set(value) {
@@ -545,35 +601,168 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         Log.d(TAG, "Auto-save position stopped")
     }
 
-    /** Sets the CMCD `st` for subsequent playback (VOD -> v, live -> l, DVR live -> e). Internal. */
-    internal fun setCmcdStreamType(streamType: CmcdStreamType) {
+    /**
+     * Sets the CMCD `st` for subsequent playback (VOD -> v, live with or without DVR -> l), the `cid` to
+     * report instead when the engine's video id is not the content's own id, and the `sid` when
+     * the screen owns the session: the live screen keeps one for waiting, the live edge and the
+     * recording (see [CmcdPendingSessions]). Internal.
+     */
+    internal fun setCmcdStreamType(
+        streamType: CmcdStreamType,
+        contentId: String? = null,
+        sessionId: String? = null,
+    ) {
         cmcdStreamType = streamType
+        cmcdContentIdOverride = contentId
+        cmcdScreenSessionId = sessionId
         // The cast receiver needs the same live/VOD distinction: a live
         // LoadRequest must carry STREAM_TYPE_LIVE for live UI on the TV.
         castMediaItemConverter.isLiveStream = streamType != CmcdStreamType.VOD
         Log.d(TAG, "CMCD streamType=$streamType (query)")
     }
 
-    /** Refreshes the CMCD buffer snapshot on the main thread so loader threads can read it safely. */
+    /** Refreshes the CMCD player snapshot on the main thread so loader threads can read it safely. */
     private fun startCmcdSnapshotUpdates() {
         stopCmcdSnapshotUpdates()
         cmcdSnapshotJob = coroutineScope.launch(Dispatchers.Main) {
             while (isActive) {
                 currentPlayer?.let { player ->
-                    cmcdBufferLengthMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L)
-                    cmcdBufferStarved = player.playbackState == Player.STATE_BUFFERING
+                    val exo = localPlayer as? ExoPlayer
+                    // An ad's renditions are not the content's: keep the content's while one plays.
+                    val ad = player.isPlayingAd
+                    cmcdSnapshot = CmcdPlayerSnapshot(
+                        bufferLengthMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L),
+                        buffering = player.playbackState == Player.STATE_BUFFERING,
+                        videoBitrateKbps = if (ad) cmcdSnapshot.videoBitrateKbps else exo?.videoFormat.bitrateKbps(),
+                        audioBitrateKbps = if (ad) cmcdSnapshot.audioBitrateKbps else exo?.audioFormat.bitrateKbps(),
+                        measuredThroughputKbps = bandwidthMeter.bitrateEstimate / BITS_PER_KILOBIT,
+                    )
                 }
                 delay(cmcdSnapshotInterval)
             }
         }
     }
 
+    /** CMCD `br` in kbps; null when the rendition does not declare its bitrate. */
+    private fun Format?.bitrateKbps(): Long? =
+        this?.bitrate?.takeIf { it != Format.NO_VALUE && it > 0 }?.let { it / BITS_PER_KILOBIT }
+
     private fun stopCmcdSnapshotUpdates() {
         cmcdSnapshotJob?.cancel()
         cmcdSnapshotJob = null
     }
 
-    /** Wraps [http] so every media request gets a CMCD v2 `?CMCD=` query param. */
+    /**
+     * Tracks the CMCD player state of the playback [player] was built for: request mode's `bs`
+     * (one per stall) and, when the instance turned event mode on, event records with the
+     * playback's CMCD session, so records and segment requests share one `sid`.
+     */
+    private fun startCmcdStateTracking(player: ExoPlayer) {
+        stopCmcdStateTracking()
+        val session = cmcdSession ?: return
+        val reporter = startCmcdEventReporter(player, session)
+        if (reporter == null && !cmcdConfig.requestMode) return
+        // Recovering in place takes a parked session off the parking again; a live screen's
+        // session is held by the screen either way.
+        val parksOnFailure = reporter != null && session.sessionId != cmcdScreenSessionId
+        val tracker = CmcdStateTracker(
+            onStateChange = { _, to, at ->
+                // A stall after the content started: the next media request says so, once.
+                if (to == CmcdPlayState.REBUFFERING) session.onRebuffer()
+                if (reporter != null) {
+                    val error = if (to == CmcdPlayState.FATAL) player.playerError else null
+                    reporter.onStateChange(to, at, error?.errorCodeName, error?.httpResponseCode())
+                }
+                // A failed playback is often retried; parking the session lets the retry continue
+                // it instead of opening a new one.
+                if (parksOnFailure && reporter != null) {
+                    if (to == CmcdPlayState.FATAL) {
+                        CmcdPendingSessions.park(session.contentId, reporter)
+                    } else {
+                        CmcdPendingSessions.remove(session.contentId, reporter)
+                    }
+                }
+            },
+            onBitrateChange = { _, to, at -> reporter?.onBitrateChange(to, at) },
+        )
+        cmcdStateTracker = tracker
+        cmcdPlaybackObserver = CmcdPlaybackObserver(player, tracker).also { it.attach() }
+    }
+
+    /**
+     * The event-mode reporter of [session], or null while event mode is off or has no endpoint. A
+     * live screen's session continues the reporter the screen holds (waiting, the live edge, the
+     * recording), and a retry of a playback that just failed continues the failed one.
+     */
+    private fun startCmcdEventReporter(player: ExoPlayer, session: CmcdSession): CmcdEventReporter? {
+        val endpoint = cmcdConfig.eventEndpointOrNull(playerSettings?.pullZoneId, currentLibraryId)
+        if (endpoint == null) {
+            if (cmcdConfig.eventMode) Log.w(TAG, "CMCD event mode skipped: no pull zone for this playback")
+            return null
+        }
+        val sender = CmcdBeacons.sender(endpoint, cmcdUserAgent)
+        cmcdSender = sender
+        val newReporter = {
+            CmcdEventReporter(
+                sessionId = session.sessionId,
+                contentId = session.contentId,
+                streamType = session.streamType,
+                context = { CmcdEventContext() },
+                sink = cmcdEventSink(sender),
+            )
+        }
+        val reporter = if (session.sessionId == cmcdScreenSessionId) {
+            CmcdPendingSessions.hold(session.contentId, session.sessionId, newReporter)
+        } else {
+            CmcdPendingSessions.take(session.contentId)?.takeIf { it.sessionId == session.sessionId }
+                ?: newReporter()
+        }
+        val context = { CmcdEventContext(playheadMs = player.currentPosition, snapshot = cmcdSnapshot) }
+        reporter.streamType = session.streamType
+        reporter.context = context
+        reporter.sink = cmcdEventSink(sender)
+        cmcdEventReporter = reporter
+        cmcdReporterContext = context
+        cmcdIntervalJob = coroutineScope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(CmcdEventReporter.INTERVAL_MS)
+                reporter.onInterval(System.currentTimeMillis())
+                cmcdSender?.flush()
+            }
+        }
+        return reporter
+    }
+
+    /** The HTTP status of the request behind this error, when a bad status caused it. */
+    private fun Throwable.httpResponseCode(): Int? =
+        generateSequence(this) { it.cause }.take(MAX_CAUSE_DEPTH)
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.responseCode
+
+    /** Ends event tracking of the current playback and sends what it left in the buffer. */
+    private fun stopCmcdStateTracking() {
+        cmcdIntervalJob?.cancel()
+        cmcdIntervalJob = null
+        cmcdPlaybackObserver?.detach()
+        cmcdPlaybackObserver = null
+        // The reporter may stay parked for a retry, or held by the live screen for its next player;
+        // it must not keep this player alive meanwhile. The next player may already have pointed
+        // it at itself, so only this player's own context is detached.
+        cmcdEventReporter?.let { reporter ->
+            if (reporter.context === cmcdReporterContext) reporter.context = { CmcdEventContext() }
+        }
+        cmcdEventReporter = null
+        cmcdReporterContext = null
+        cmcdStateTracker = null
+        cmcdSender?.flush()
+        cmcdSender = null
+    }
+
+    /**
+     * Opens the CMCD session of a new playback and, with request mode on, wraps [http] so every
+     * media request gets a CMCD v1 `?CMCD=` query param. A live screen's playback keeps the
+     * screen's `sid`, and the retry of a playback that just failed keeps the failed one's.
+     */
     @SuppressLint("UnsafeOptInUsageError")
     private fun buildCmcdDataSourceFactory(
         http: DataSource.Factory,
@@ -581,13 +770,32 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         streamingFormat: String,
         contentHost: String?,
     ): DataSource.Factory {
+        // A new playback starts from a clean snapshot: the previous video's buffer and bitrate
+        // must not leak into this one's first requests.
+        cmcdSnapshot = CmcdPlayerSnapshot()
+        val segments = CmcdSegmentIndex()
+        // The live screen's session (waiting, live edge, recording), else a failed playback's
+        // session waiting for this retry, else a new one.
+        val sessionId = cmcdScreenSessionId
+            ?: CmcdPendingSessions.peek(contentId)?.sessionId
+            ?: UUID.randomUUID().toString()
         val session = CmcdSession(
             contentId = contentId,
             streamType = cmcdStreamType,
             streamingFormat = streamingFormat,
-            snapshotProvider = { CmcdPlayerSnapshot(cmcdBufferLengthMs, cmcdBufferStarved) },
+            sessionId = sessionId,
+            snapshotProvider = { cmcdSnapshot },
+            segmentDurationMs = segments::durationMs,
+            segmentBitrateKbps = segments::bitrateKbps,
         )
-        return ResolvingDataSource.Factory(http, CmcdResolver(session, contentHost))
+        cmcdSession = session
+        if (!cmcdConfig.requestMode) return http
+        // The playlist tap sits outside the resolver, so it sees each request's own URL: the same
+        // one segment URLs are resolved against, and the one `d` and `br` are looked up by.
+        return CmcdPlaylistDataSource.Factory(
+            ResolvingDataSource.Factory(http, CmcdResolver(session, contentHost)),
+            segments,
+        )
     }
 
     private fun checkForSavedPosition(videoId: String) {
@@ -664,8 +872,12 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         userAgent: String?,
         token: String?,
         expires: Long?,
+        cmcd: CmcdConfig?,
     ) {
         Log.d(TAG, "playVideo(video=$video, retentionData=$retentionData, playerSettings=$playerSettings)")
+        // Same selection rule as the User-Agent: the instance the view plays from, else the
+        // process-default instance, else the defaults (request mode on, event mode off).
+        cmcdConfig = cmcd ?: BunnyStreamApi.getInstanceOrNull()?.config?.cmcd ?: CmcdConfig()
 
         // Save position of previous video before switching
         saveCurrentPosition()
@@ -733,25 +945,30 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             .setUserAgent(
                 // The view passes the User-Agent of the instance it plays from, so media requests
                 // carry the same integrator identification as that instance's API/upload calls.
-                // Fall back to the process-default instance, then to a generic player agent.
-                userAgent
-                    ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
-                    ?: Util.getUserAgent(context, "BunnyStreamPlayer"),
+                // Fall back to the process-default instance, then to the SDK's own agent, so even
+                // a player used without an instance reports the OS, the device and the SDK version.
+                (
+                    userAgent
+                        ?: BunnyStreamApi.getInstanceOrNull()?.config?.userAgent
+                        ?: BunnyStreamConfig.defaultUserAgent()
+                    ).also { cmcdUserAgent = it },
             )
             .setTransferListener(transferListener)
 
         // Create media source factory without setDrmSessionManagerProvider.
-        // CMCD (Common Media Client Data, CTA-5004 **v2**) attaches client playback telemetry — session
-        // id, buffer length, stream/object type, startup + buffer-starvation flags — to every media
-        // request so the CDN receives it. media3's built-in CmcdConfiguration is v1-only, so we inject
-        // it ourselves: buildCmcdDataSourceFactory wraps the HTTP data source with a ResolvingDataSource
-        // that appends a v2 `?CMCD=` query parameter per request.
+        // CMCD (Common Media Client Data, CTA-5004) request mode attaches client playback telemetry
+        // (session id, buffer length, bitrate, throughput, stream/object type, startup and
+        // buffer-starvation flags) to every media request so the CDN receives it. Request mode stays
+        // on CMCD v1, as agreed with bunny.net; v2 is for event mode. We inject it ourselves rather
+        // than through media3's CmcdConfiguration, so the session (sid) is ours and can be shared
+        // with event mode: buildCmcdDataSourceFactory wraps the HTTP data source with a
+        // ResolvingDataSource that appends a `?CMCD=` query parameter per request.
         // Manifest container resolved from the URL: HLS (.m3u8 / Bunny's extension-less URLs) or
         // DASH (.mpd). ExoPlayer plays both from the same engine (the media3-exoplayer-dash module
         // supplies the DashMediaSource); DefaultMediaSourceFactory picks HLS vs DASH from the
         // MediaItem MIME below. Drives the CMCD `sf` too.
         val manifestFormat = ManifestFormat.fromUrl(playerSettings.videoUrl)
-        val cmcdContentId = video.id
+        val cmcdContentId = cmcdContentIdOverride ?: video.id
         val cmcdDataSourceFactory = buildCmcdDataSourceFactory(
             httpFactory,
             cmcdContentId,
@@ -875,6 +1092,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         // the picture black and no error, because nothing actually failed. Only the second and
         // later playback in a session hit it, which is why every single-play test passed.
         playerView.player = null
+        stopCmcdStateTracking()
         localPlayer?.release()
         // After the player: releasing it is what detaches the previous video's ads from the loader.
         releaseAdsLoader()
@@ -901,7 +1119,9 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         localPlayer = ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector!!)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setBandwidthMeter(bandwidthMeter)
             .build().also {
+                startCmcdStateTracking(it)
                 it.addListener(playerListener)
                 it.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1030,6 +1250,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
     private fun failUnsupportedSecurityLevel(playerSettings: PlayerSettings, deviceLevel: Int?) {
         stopAutoSavePosition()
         currentPlayer?.stop()
+        stopCmcdStateTracking()
         currentPlayer?.clearMediaItems()
         mediaItem = null
         // Nothing of the previous video may linger on the time bar behind the error.
@@ -1224,6 +1445,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         stopAutoSavePosition()
         currentPlayer?.stop()
 
+        stopCmcdStateTracking()
         localPlayer?.release()
         localPlayer = null
         releaseAdsLoader()
@@ -1288,6 +1510,9 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         saveCurrentPosition()
         stopAutoSavePosition()
         currentPlayer?.stop()
+        // A stopped engine only plays again through playVideo, which opens a new session. Without
+        // this, a view that went away left its session sending heartbeats until the next video.
+        stopCmcdStateTracking()
     }
 
     override fun seekTo(positionMs: Long) {

@@ -55,4 +55,14 @@ class BunnyStreamIntegratorTest {
             config.userAgent,
         )
     }
+
+    @Test
+    fun `the default user agent without an instance matches an instance's`() {
+        assertEquals(BunnyStreamConfig("key", 1L).userAgent, BunnyStreamConfig.defaultUserAgent())
+        val integrator = BunnyStreamIntegrator("bunny-stream-flutter", "2.0.0")
+        assertEquals(
+            BunnyStreamConfig(libraryId = 1L, integrator = integrator).userAgent,
+            BunnyStreamConfig.defaultUserAgent(integrator),
+        )
+    }
 }

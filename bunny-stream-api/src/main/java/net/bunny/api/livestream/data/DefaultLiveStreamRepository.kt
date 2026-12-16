@@ -505,6 +505,7 @@ internal class DefaultLiveStreamRepository(
         zoneTier = zoneTier,
         rememberPlayerPosition = rememberPlayerPosition ?: false,
         enableCompactControls = enableCompactControls ?: false,
+        pullZoneId = pullZoneId,
     )
 
     // endregion

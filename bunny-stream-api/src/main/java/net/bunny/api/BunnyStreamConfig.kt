@@ -46,12 +46,15 @@ public data class BunnyStreamIntegrator(
  * @param integrator optional identifier of the framework wrapping the SDK. When set, it is appended
  *   to the SDK's User-Agent header as
  *   `<platform User-Agent> bunny-stream-android/<version> (<device type>) <name>/<version>`.
+ * @param cmcd Common Media Client Data settings for playback from this instance: request mode
+ *   (on by default) and CMCD v2 event mode (off by default). See [CmcdConfig].
  */
 data class BunnyStreamConfig(
     val accessKey: String? = null,
     val libraryId: Long,
     val baseApi: String = BuildConfig.BASE_API,
     val integrator: BunnyStreamIntegrator? = null,
+    val cmcd: CmcdConfig = CmcdConfig(),
 ) {
     init {
         // Null is the deliberate "playback only" choice. A blank string is not: it is almost
@@ -85,8 +88,7 @@ data class BunnyStreamConfig(
      * `Dalvik/2.1.0 (Linux; U; Android 15; Pixel 8 Build/AP4A.250105.002) bunny-stream-android/4.2.1 (mobile) bunny-stream-react-native/1.0.0`.
      */
     val userAgent: String
-        get() = "${DeviceUserAgent.platform} ${BuildConfig.USER_AGENT} (${DeviceUserAgent.type})" +
-            (integrator?.let { " $it" } ?: "")
+        get() = defaultUserAgent(integrator)
 
     /**
      * Renders the config without the key.
@@ -96,10 +98,21 @@ data class BunnyStreamConfig(
      */
     override fun toString(): String =
         "BunnyStreamConfig(accessKey=${accessKey?.let { "${it.take(KEPT_KEY_CHARS)}…" }}, " +
-            "libraryId=$libraryId, baseApi=$baseApi, integrator=$integrator)"
+            "libraryId=$libraryId, baseApi=$baseApi, integrator=$integrator, cmcd=$cmcd)"
 
-    private companion object {
+    companion object {
         /** How much of the key survives rendering — enough to tell two of them apart, no more. */
-        const val KEPT_KEY_CHARS = 4
+        private const val KEPT_KEY_CHARS = 4
+
+        /**
+         * The SDK's User-Agent without an instance: the same string [userAgent] builds, for
+         * requests made before or without [BunnyStreamApi.initialize], such as a player that plays
+         * a URL directly.
+         */
+        @JvmStatic
+        @JvmOverloads
+        fun defaultUserAgent(integrator: BunnyStreamIntegrator? = null): String =
+            "${DeviceUserAgent.platform} ${BuildConfig.USER_AGENT} (${DeviceUserAgent.type})" +
+                (integrator?.let { " $it" } ?: "")
     }
 }

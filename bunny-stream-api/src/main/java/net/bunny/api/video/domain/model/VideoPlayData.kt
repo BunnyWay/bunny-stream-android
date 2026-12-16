@@ -59,6 +59,8 @@ public data class VideoPlayData(
     val customCss: String?,
     val exposeVideoMetadata: Boolean,
     val enableCompactControls: Boolean,
+    /** Id of the library's pull zone, null when the API leaves it out. CMCD beacons carry it. */
+    val pullZoneId: Long? = null,
 ) {
     // Derived from the same dashboard `controls` string as PlayerSettings and LiveStreamPlayData,
     // with the same names, so a player can reuse one piece of UI logic across VOD and live. Each
