@@ -91,8 +91,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import net.bunny.android.demo.player.BunnyPlayerComposable
 import net.bunny.android.demo.App
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.semantics.Role
+import net.bunny.bunnystreamcameraupload.LiveIngestProtocol
 import net.bunny.android.demo.R
 import net.bunny.android.demo.recording.GoLiveActivity
+import net.bunny.android.demo.settings.BroadcastOptions
 import net.bunny.android.demo.ui.AppState
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
@@ -193,6 +199,8 @@ fun LiveStreamEditorRoute(
             initial = uiState.stream,
             latest = uiState.latest,
             encoderConnected = uiState.encoderConnected,
+            regeneratingKey = uiState.regeneratingKey,
+            onRegenerateKey = { streamId?.let(viewModel::regenerateKey) },
             trailer = uiState.trailer,
             onUploadTrailer = viewModel::uploadTrailer,
             onDeleteTrailer = viewModel::deleteTrailer,
@@ -203,7 +211,7 @@ fun LiveStreamEditorRoute(
             onPickThumbnailFromLibrary = { appState.navController.navigateToThumbnailPicker() },
             savedStateHandle = savedStateHandle,
             onBack = { appState.navController.popBackStack() },
-            onSubmit = { request, thumbnail, dual -> viewModel.save(streamId, request, thumbnail, dual) },
+            onSubmit = { request, thumbnail, broadcast -> viewModel.save(streamId, request, thumbnail, broadcast) },
         )
     }
 }
@@ -261,7 +269,7 @@ private fun LiveStreamSummaryScreen(
             )
             Spacer(modifier = Modifier.height(16.dp))
 
-            RtmpStreamDetailsCard(stream = stream)
+            IngestDetailsCard(stream = stream)
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -297,26 +305,47 @@ private fun LiveStreamSummaryScreen(
     }
 }
 
+/** What the ingest card needs to offer a new stream key. */
+private class KeyRegeneration(
+    val inProgress: Boolean,
+    /** Whether an encoder may be publishing, which the confirmation then warns about. */
+    val encoderConnected: Boolean,
+    val onConfirm: () -> Unit,
+)
+
 /**
- * Mirror of the dashboard's ingest details card: stream key, primary/backup ingest URL
- * (copyable) and the current stream status.
+ * Mirror of the dashboard's ingest details card: the stream key, where to publish it over RTMP,
+ * RTMPS and SRT (each copyable), and the current stream status. With [keyRegeneration], it also
+ * offers a new key, after a confirmation.
  */
 @Composable
-private fun RtmpStreamDetailsCard(stream: LiveStream) {
+private fun IngestDetailsCard(stream: LiveStream, keyRegeneration: KeyRegeneration? = null) {
     val fallback = net.bunny.api.BuildConfig.LIVE_RTMP_ENDPOINT
+    val endpoints = stream.ingestEndpoints
+    val primary = stringResource(R.string.live_badge_primary)
+    val backup = stringResource(R.string.live_badge_backup)
+    // An empty key marks a stream created by publishing with the library's stream key.
+    val autoCreated = stream.streamKey?.isEmpty() == true
 
     SectionCard(title = stringResource(R.string.live_section_ingest_details)) {
-        CopyableRow(stringResource(R.string.live_label_stream_key), stream.streamKey)
-        CopyableRow(
-            stringResource(R.string.live_label_ingest_url),
-            stream.primaryIngestUrl ?: fallback,
-            badge = stringResource(R.string.live_badge_primary),
-        )
-        CopyableRow(
-            stringResource(R.string.live_label_ingest_url),
-            stream.backupIngestUrl ?: fallback,
-            badge = stringResource(R.string.live_badge_backup),
-        )
+        if (autoCreated) {
+            Text(
+                text = stringResource(R.string.live_note_auto_created_key),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            CopyableRow(stringResource(R.string.live_label_stream_key), stream.streamKey)
+        }
+        val rtmpLabel = stringResource(R.string.live_label_rtmp_url)
+        CopyableRow(rtmpLabel, endpoints?.rtmp?.primary ?: stream.primaryIngestUrl ?: fallback, badge = primary)
+        CopyableRow(rtmpLabel, endpoints?.rtmp?.backup ?: stream.backupIngestUrl ?: fallback, badge = backup)
+        val rtmpsLabel = stringResource(R.string.live_label_rtmps_url)
+        CopyableRow(rtmpsLabel, endpoints?.rtmps?.primary, badge = primary)
+        CopyableRow(rtmpsLabel, endpoints?.rtmps?.backup, badge = backup)
+        val srtLabel = stringResource(R.string.live_label_srt_url)
+        CopyableRow(srtLabel, endpoints?.srt?.primary, badge = primary)
+        CopyableRow(srtLabel, endpoints?.srt?.backup, badge = backup)
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.label_status),
@@ -328,8 +357,58 @@ private fun RtmpStreamDetailsCard(stream: LiveStream) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        // The API refuses a new key for an ended stream and for an auto-created one.
+        if (keyRegeneration != null && canRegenerateKey(stream)) {
+            RegenerateKeyButton(keyRegeneration)
+        }
     }
 }
+
+@Composable
+private fun RegenerateKeyButton(keyRegeneration: KeyRegeneration) {
+    var confirming by remember { mutableStateOf(false) }
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedButton(
+        onClick = { confirming = true },
+        enabled = !keyRegeneration.inProgress,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.live_button_regenerate_key))
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.live_dialog_regenerate_key_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (keyRegeneration.encoderConnected) {
+                            R.string.live_dialog_regenerate_key_live
+                        } else {
+                            R.string.live_dialog_regenerate_key
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirming = false
+                        keyRegeneration.onConfirm()
+                    },
+                ) { Text(stringResource(R.string.live_button_regenerate)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.button_cancel)) }
+            },
+        )
+    }
+}
+
+private fun canRegenerateKey(stream: LiveStream): Boolean =
+    !stream.streamKey.isNullOrEmpty() &&
+        stream.status != LiveStreamStatus.ENDED &&
+        stream.status != LiveStreamStatus.VOD_PROCESSING
 
 /**
  * Whether the stream can still be broadcast. A Bunny live stream is single-use: it can only be
@@ -435,6 +514,8 @@ private fun LiveStreamEditorScreen(
     latest: LiveStream?,
     /** Whether an encoder publishes to the stream; null until its ingest status has been read. */
     encoderConnected: Boolean?,
+    regeneratingKey: Boolean,
+    onRegenerateKey: () -> Unit,
     trailer: LiveStreamEditorViewModel.TrailerState,
     onUploadTrailer: (Uri) -> Unit,
     onDeleteTrailer: () -> Unit,
@@ -445,7 +526,7 @@ private fun LiveStreamEditorScreen(
     onPickThumbnailFromLibrary: () -> Unit,
     savedStateHandle: SavedStateHandle?,
     onBack: () -> Unit,
-    onSubmit: (LiveStreamCreateRequest, LiveStreamEditorViewModel.ThumbnailSource?, Boolean) -> Unit,
+    onSubmit: (LiveStreamCreateRequest, LiveStreamEditorViewModel.ThumbnailSource?, BroadcastOptions) -> Unit,
 ) {
     val context = LocalContext.current
     // Form state, re-seeded when the stream loads (edit mode). Uses rememberSaveable so it survives
@@ -492,11 +573,13 @@ private fun LiveStreamEditorScreen(
     var dvrWindow by rememberSaveable(initial) {
         mutableStateOf(initial?.dvrWindowSeconds?.let(::formatHms) ?: "12:00:00")
     }
-    // Client-side broadcast option (not a Bunny stream field): seeded from the per-stream local
-    // preference in edit mode, off for a new stream.
-    var dualPublish by rememberSaveable(initial) {
-        mutableStateOf(initial?.id?.let { App.di.dualPublishPreferences.isDualPublish(it) } ?: false)
+    // Client-side broadcast options (not Bunny stream fields): seeded from the per-stream local
+    // preferences in edit mode, off for a new stream.
+    val storedBroadcast = remember(initial) {
+        initial?.id?.let { App.di.broadcastPreferences.get(it) } ?: BroadcastOptions()
     }
+    var dualPublish by rememberSaveable(initial) { mutableStateOf(storedBroadcast.dualPublish) }
+    var protocol by rememberSaveable(initial) { mutableStateOf(storedBroadcast.protocol) }
     // Pre-stream trailer on/off. The trailer video itself is owned by the ViewModel ([trailer]);
     // this only toggles whether the form submits it. Seeded on from an existing trailer (edit mode).
     var trailerEnabled by rememberSaveable(initial) {
@@ -612,8 +695,21 @@ private fun LiveStreamEditorScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            if (initial != null) {
-                RtmpStreamDetailsCard(stream = initial)
+            if (current != null) {
+                // The latest read, so a new key shows as soon as it is issued.
+                IngestDetailsCard(
+                    stream = current,
+                    keyRegeneration = KeyRegeneration(
+                        inProgress = regeneratingKey,
+                        // A stream stays in PREVIEW or RUNNING after its encoder drops, so the
+                        // ingest read decides; the status only stands in until it arrives.
+                        encoderConnected = encoderConnected ?: (
+                            current.status == LiveStreamStatus.PREVIEW ||
+                                current.status == LiveStreamStatus.RUNNING
+                            ),
+                        onConfirm = onRegenerateKey,
+                    ),
+                )
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
@@ -927,6 +1023,12 @@ private fun LiveStreamEditorScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            SectionCard(title = stringResource(R.string.live_section_ingest_protocol)) {
+                IngestProtocolChoice(selected = protocol) { protocol = it }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             SectionCard(title = stringResource(R.string.live_section_dual_publish)) {
                 SwitchRow(
                     label = stringResource(R.string.live_label_dual_publish),
@@ -975,7 +1077,7 @@ private fun LiveStreamEditorScreen(
                                 .takeIf { it.isNotEmpty() },
                         ),
                         thumbnail,
-                        dualPublish,
+                        BroadcastOptions(dualPublish = dualPublish, protocol = protocol),
                     )
                 },
                 enabled = canSubmit,
@@ -1016,6 +1118,48 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
             Spacer(modifier = Modifier.height(12.dp))
             content()
         }
+    }
+}
+
+/** How this device publishes to the stream: RTMP, RTMPS or SRT, one radio row each. */
+@Composable
+private fun IngestProtocolChoice(selected: LiveIngestProtocol, onSelect: (LiveIngestProtocol) -> Unit) {
+    Column(modifier = Modifier.selectableGroup()) {
+        for (protocol in LiveIngestProtocol.entries) {
+            val (label, subtitle) = when (protocol) {
+                LiveIngestProtocol.RTMP -> R.string.live_label_protocol_rtmp to R.string.live_subtitle_protocol_rtmp
+                LiveIngestProtocol.RTMPS -> R.string.live_label_protocol_rtmps to R.string.live_subtitle_protocol_rtmps
+                LiveIngestProtocol.SRT -> R.string.live_label_protocol_srt to R.string.live_subtitle_protocol_srt
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = protocol == selected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(protocol) },
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = protocol == selected, onClick = null)
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = stringResource(label), color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        text = stringResource(subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.live_note_ingest_protocol),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
     }
 }
 

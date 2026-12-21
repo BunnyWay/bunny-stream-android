@@ -97,6 +97,32 @@ binding.cameraUpload.streamDurationListener = object : RecordingDurationListener
 Setting `streamStateListener` also disables the SDK's built-in error dialogs, so you can show
 your own UI.
 
+## Encrypted ingest (RTMPS)
+
+```kotlin
+binding.cameraUpload.liveIngestProtocol = LiveIngestProtocol.RTMPS   // set BEFORE going live
+```
+
+Publishes over RTMP with TLS (`rtmps://`, port 443) instead of plain RTMP, so the video and the
+stream key are encrypted on the way to Bunny. The view takes the primary and backup RTMPS URLs from
+the stream, so failover, dual publish and key regeneration work the same as over RTMP. Plain RTMP
+stays the default. If you also set `liveIngestEndpoint`, the view publishes to that URL as given,
+so give it an `rtmps://` URL too.
+
+## SRT
+
+```kotlin
+binding.cameraUpload.liveIngestProtocol = LiveIngestProtocol.SRT   // set BEFORE going live
+```
+
+Publishes over SRT (UDP port 8890) to the stream's own primary and backup SRT URLs. SRT resends
+lost packets within a fixed latency window (120 ms on Bunny) instead of stalling the connection,
+which helps on weak mobile networks. Failover, dual publish and key regeneration work as over
+RTMP. Two differences: SRT to Bunny is not encrypted (pick RTMPS for that), and
+`liveIngestEndpoint` does not apply, because the SRT URLs carry the stream key and Bunny's
+connection settings. A stream without SRT URLs fails to start with a clear error rather than
+falling back to RTMP.
+
 ## Dual publish
 
 ```kotlin
@@ -122,5 +148,8 @@ binding.cameraUpload.hideDefaultControls = true
 - Broadcasting from the emulator works (virtual camera), but test on a device for real encoder
   performance.
 - The SDK does not ask for permissions; that flow stays in your app (step 2).
+- Regenerating the stream key while broadcasting (`regenerateStreamKey`, or the dashboard) makes
+  the ingest drop the camera. The view reads the new key while it reconnects and continues the
+  same stream after a few seconds.
 Working example: `GoLiveActivity` (live) and `RecordingActivity` (record to VOD) in the
 [demo app](https://github.com/BunnyWay/bunny-stream-android/blob/main/app/README.md).

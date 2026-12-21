@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.bunny.api.error.fold
 import net.bunny.android.demo.App
+import net.bunny.android.demo.settings.BroadcastOptions
 import net.bunny.api.BunnyStreamApi
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
@@ -93,6 +94,8 @@ class LiveStreamEditorViewModel : ViewModel() {
          * API fixes the type, DVR, recording and outputs then, even before the stream has started.
          */
         val encoderConnected: Boolean? = null,
+        /** Whether a new stream key is being issued. */
+        val regeneratingKey: Boolean = false,
         val loading: Boolean = false,
         val saving: Boolean = false,
         /** Set after a successful *update* — the editor pops back. */
@@ -193,6 +196,29 @@ class LiveStreamEditorViewModel : ViewModel() {
     }
 
     /**
+     * Replaces the stream's key. The old key stops working at once; an encoder publishing to the
+     * stream is disconnected, and carries on with the same stream once it reconnects with the new
+     * key.
+     */
+    fun regenerateKey(streamId: String) {
+        if (uiState.value.regeneratingKey) return
+        Log.d(TAG, "regenerateKey id=$streamId")
+        mutableUiState.update { it.copy(regeneratingKey = true) }
+        viewModelScope.launch {
+            repository.regenerateStreamKey(libraryId, streamId).fold(
+                onErr = { error ->
+                    Log.w(TAG, "regenerateStreamKey failed: ${error.message}")
+                    mutableUiState.update { it.copy(regeneratingKey = false, error = error.message) }
+                },
+                onOk = { stream ->
+                    Log.d(TAG, "regenerateStreamKey ok")
+                    mutableUiState.update { it.copy(regeneratingKey = false, latest = stream) }
+                },
+            )
+        }
+    }
+
+    /**
      * Re-fetches the created stream so the summary screen reflects its current status. A live stream
      * is single-use, so after the user goes live and finishes (returning to this screen) its status
      * has moved on from `CREATED` — refreshing here lets the UI hide "Go live now" accordingly.
@@ -256,8 +282,8 @@ class LiveStreamEditorViewModel : ViewModel() {
         streamId: String?,
         request: LiveStreamCreateRequest,
         thumbnail: ThumbnailSource? = null,
-        // Client-side broadcast option (not a Bunny stream property), remembered locally per stream.
-        dualPublish: Boolean = false,
+        // Client-side broadcast options (not Bunny stream properties), remembered locally per stream.
+        broadcast: BroadcastOptions = BroadcastOptions(),
     ) {
         Log.d(TAG, "save id=$streamId request=$request thumbnail=${thumbnail?.let { it::class.simpleName }}")
         mutableUiState.update { it.copy(saving = true) }
@@ -273,7 +299,7 @@ class LiveStreamEditorViewModel : ViewModel() {
                             TAG,
                             "create ok — id=${created.id} hls=${created.playbackUrlHls}",
                         )
-                        App.di.dualPublishPreferences.setDualPublish(created.id, dualPublish)
+                        App.di.broadcastPreferences.set(created.id, broadcast)
                         // Thumbnail is best-effort: a failure here shouldn't hide the created
                         // stream, but it's surfaced as a non-fatal error over the summary screen.
                         val thumbError = thumbnail?.let { applyThumbnail(created.id, it) }
@@ -299,7 +325,7 @@ class LiveStreamEditorViewModel : ViewModel() {
                     },
                     onOk = { updated ->
                         Log.d(TAG, "update ok — status=${updated.status} end=${updated.scheduledEndTime}")
-                        App.di.dualPublishPreferences.setDualPublish(streamId, dualPublish)
+                        App.di.broadcastPreferences.set(streamId, broadcast)
                         val thumbError = thumbnail?.let { applyThumbnail(streamId, it) }
                         mutableUiState.update {
                             it.copy(saving = false, saved = thumbError == null, error = thumbError)

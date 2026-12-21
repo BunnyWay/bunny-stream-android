@@ -36,6 +36,9 @@ android {
         // "$LIVE_RTMP_ENDPOINT/{streamKey}". Override at runtime via
         // BunnyStreamCameraUpload.liveIngestEndpoint if needed.
         buildConfigField("String", "LIVE_RTMP_ENDPOINT", "\"rtmp://global.rtmp.mediadelivery.net/live\"")
+        // The same for RTMPS (BunnyStreamCameraUpload.liveIngestProtocol = RTMPS), used only when
+        // the stream's ingestEndpoints leave the RTMPS primary out.
+        buildConfigField("String", "LIVE_RTMPS_ENDPOINT", "\"rtmps://global.rtmp.mediadelivery.net:443/live\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")

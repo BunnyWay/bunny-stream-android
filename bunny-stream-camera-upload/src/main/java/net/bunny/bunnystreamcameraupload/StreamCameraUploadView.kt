@@ -12,7 +12,8 @@ import net.bunny.api.StreamApi
  *
  * Before use: call `BunnyStreamApi.initialize(...)` and make sure the `CAMERA` and `RECORD_AUDIO`
  * runtime permissions are granted - [startPreview] does nothing without them. Configure
- * [liveStreamId], [dualPublish] and the listeners before starting, not mid-broadcast.
+ * [liveStreamId], [liveIngestProtocol], [dualPublish] and the listeners before starting, not
+ * mid-broadcast.
  *
  * The view ships its own controls (start/stop, mute, camera switch, close, status). Set
  * [hideDefaultControls] to true to drive it from your own UI through the methods below.
@@ -41,9 +42,21 @@ interface StreamCameraUploadView {
 
     /**
      * Optional override for the live RTMP ingest endpoint (e.g. a regional host shown in the
-     * Bunny dashboard). `null` uses the SDK default. Only used when [liveStreamId] is set.
+     * Bunny dashboard). `null` uses the stream's own primary ingest URL for [liveIngestProtocol].
+     * An override is used as given, whatever its scheme. Only used when [liveStreamId] is set, and
+     * not with [LiveIngestProtocol.SRT], whose URLs always come from the stream.
      */
     var liveIngestEndpoint: String?
+
+    /**
+     * The protocol a live broadcast is published over: [LiveIngestProtocol.RTMP] (default),
+     * [LiveIngestProtocol.RTMPS], which encrypts the video and the stream key on the way to Bunny,
+     * or [LiveIngestProtocol.SRT]. The primary and backup URLs come from the stream for the chosen
+     * protocol, so failover and [dualPublish] work the same way with each. Only used when
+     * [liveStreamId] is set; a recording to a new video always goes over RTMP. Set before the
+     * broadcast starts.
+     */
+    var liveIngestProtocol: LiveIngestProtocol
 
     /**
      * When `true`, publishes to BOTH the primary and backup ingest **simultaneously**

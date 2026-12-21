@@ -18,6 +18,8 @@ import com.google.gson.JsonPrimitive
 import net.bunny.api.http.patchJson
 import net.bunny.api.http.postExpectingSuccess
 import net.bunny.api.livestream.domain.LiveStreamRepository
+import net.bunny.api.livestream.domain.model.IngestUrls
+import net.bunny.api.livestream.domain.model.LiveIngestEndpoints
 import net.bunny.api.livestream.domain.model.LiveStream
 import net.bunny.api.livestream.domain.model.LiveStreamCreateRequest
 import net.bunny.api.livestream.domain.model.LiveStreamIngestStatus
@@ -27,6 +29,7 @@ import net.bunny.api.livestream.domain.model.LiveStreamPlayData
 import net.bunny.api.livestream.domain.model.LiveStreamThumbnail
 import net.bunny.api.livestream.domain.model.LiveStreamType
 import net.bunny.api.livestream.domain.model.RtmpOutput
+import net.bunny.api.livestream.domain.model.SrtIngestUrls
 import net.bunny.api.model.LiveStreamStatus
 import net.bunny.api.settings.PlaybackSpeedManager
 import net.bunny.api.settings.toColorOrDefault
@@ -39,6 +42,7 @@ import org.openapitools.client.infrastructure.ResponseType
 import org.openapitools.client.infrastructure.Serializer
 import org.openapitools.client.infrastructure.ServerError
 import org.openapitools.client.infrastructure.ServerException
+import org.openapitools.client.models.IngestEndpoints
 import org.openapitools.client.models.LiveStreamModel
 import org.openapitools.client.models.LiveStreamPlayDataModel
 import org.openapitools.client.models.PaginationListOfLiveStreamModel
@@ -219,6 +223,24 @@ internal class DefaultLiveStreamRepository(
     ): BunnyResult<LiveStream> = withContext(coroutineDispatcher) {
         bunnyCatching {
             liveStreamsApi.liveStreamStopStream(libraryId, streamId).toDomain()
+        }
+    }
+
+    override suspend fun regenerateStreamKey(
+        libraryId: Long,
+        streamId: String,
+    ): BunnyResult<LiveStream> = withContext(coroutineDispatcher) {
+        bunnyCatching {
+            liveStreamsApi.liveStreamRegenerateStreamKey(libraryId, streamId).toDomain()
+        }
+    }
+
+    override suspend fun getLiveIngestEndpoints(
+        libraryId: Long,
+        liveStreamId: String?,
+    ): BunnyResult<LiveIngestEndpoints> = withContext(coroutineDispatcher) {
+        bunnyCatching {
+            liveStreamsApi.liveStreamGetIngestEndpoints(libraryId, liveStreamId).toDomain()
         }
     }
 
@@ -459,7 +481,14 @@ internal class DefaultLiveStreamRepository(
         backupIngestUrl = ingestEndpoints?.rtmp?.backupIngestUrl,
         streamType = LiveStreamType.fromValue(streamType),
         autoStartOnIngestDetected = autoStartOnIngestDetected,
+        ingestEndpoints = ingestEndpoints?.toDomain(),
     ).also { captureCdnBase(it.playbackUrlHls) }
+
+    private fun IngestEndpoints.toDomain(): LiveIngestEndpoints = LiveIngestEndpoints(
+        rtmp = rtmp?.let { IngestUrls(it.primaryIngestUrl, it.backupIngestUrl) },
+        rtmps = rtmps?.let { IngestUrls(it.primaryIngestUrl, it.backupIngestUrl) },
+        srt = srt?.let { SrtIngestUrls(it.primaryIngestUrl, it.backupIngestUrl) },
+    )
 
 
     private fun ThumbnailListResponseModel.toDomain(): LiveStreamThumbnail = LiveStreamThumbnail(

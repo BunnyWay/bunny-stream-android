@@ -43,6 +43,14 @@ android {
         kotlinCompilerExtensionVersion = "1.5.14" // Replace with the correct version
     }
 
+    testOptions {
+        unitTests {
+            // The repository logs through android.util.Log, which AGP's stub android.jar makes
+            // throw "not mocked" in a JVM test. Default values let those calls do nothing.
+            isReturnDefaultValues = true
+        }
+    }
+
 
 }
 

@@ -38,8 +38,9 @@ result.fold(
 )
 ```
 
-The created stream carries everything a broadcaster needs: `streamKey`, `primaryIngestUrl`,
-`backupIngestUrl` and up to four restream outputs (`rtmpOutputs`).
+The created stream carries everything a broadcaster needs: `streamKey`, the ingest URLs for
+RTMP, RTMPS and SRT (`ingestEndpoints`, see [Stream keys and ingest URLs](#stream-keys-and-ingest-urls))
+and up to four restream outputs (`rtmpOutputs`).
 
 ### Events and 24/7 channels
 
@@ -109,6 +110,41 @@ stream has started", or an event whose start and end are more than 12 hours apar
 
 `updateLiveStream(libraryId, streamId, LiveStreamCreateRequest)` is deprecated. It still works
 (it now sends a patch of the non-null fields), but it can't remove a value.
+
+## Stream keys and ingest URLs
+
+`stream.ingestEndpoints` has a primary and a backup URL per protocol. `primaryIngestUrl` and
+`backupIngestUrl` are the RTMP pair.
+
+```kotlin
+val key = stream.streamKey
+val rtmp = stream.ingestEndpoints?.rtmp?.primary?.let { "$it/$key" }    // append the key
+val rtmps = stream.ingestEndpoints?.rtmps?.primary?.let { "$it/$key" }  // the same, over TLS
+val srt = stream.ingestEndpoints?.srt?.primary                          // already carries the key
+```
+
+`repo.getLiveIngestEndpoints(libraryId, streamId)` reads only the URLs. Without a stream ID it
+answers for the library's auto-create stream key, a persistent key that creates a new live stream
+each time an encoder publishes with it. Its RTMP and RTMPS URLs come back whether or not
+auto-create is on; its SRT URLs are null when the library has no such key.
+
+A stream created that way has an empty `streamKey`: it has no key of its own, and is published
+with the library's key.
+
+### Regenerate a key
+
+```kotlin
+repo.regenerateStreamKey(libraryId, streamId).fold(
+    onOk = { stream -> /* stream.streamKey is the new key */ },
+    onErr = { error -> /* 400 for an ended stream, or one created with the library's key */ },
+)
+```
+
+The old key stops working at once. If the stream is live, its encoders are disconnected within a
+few seconds. The stream does not end: an encoder that reconnects with the new key within the
+reconnect window continues the same stream, recording and DVR window. The camera view from
+[Go live from the camera](go-live-from-the-camera.md) does this by itself: it reads the new key
+while reconnecting and is back on air after a few seconds.
 
 ## Start and stop
 

@@ -23,6 +23,7 @@ import org.openapitools.client.infrastructure.ServerException
 import org.openapitools.client.infrastructure.Success
 import org.openapitools.client.models.IngestEndpoints
 import org.openapitools.client.models.IngestEndpointsRtmp
+import org.openapitools.client.models.IngestEndpointsSrt
 import org.openapitools.client.models.LiveStreamModel
 import org.openapitools.client.models.LiveStreamPlayDataModel
 import org.openapitools.client.models.LiveStreamStatusModel
@@ -645,6 +646,85 @@ class DefaultLiveStreamRepositoryTest {
 
         val result = repo.getLiveStreamStatus(LIBRARY_ID, STREAM_ID)
         assertEquals(BunnyResult.Err(BunnyError.Auth(401, "Authorization required Unauthorized")), result)
+    }
+
+    // endregion
+
+    // region — stream key and ingest endpoints
+
+    @Test fun `regenerateStreamKey answers with the stream and its new key`() = runTest(dispatcher) {
+        every { api.liveStreamRegenerateStreamKey(LIBRARY_ID, STREAM_ID) } returns
+            liveStreamModel(guid = STREAM_ID).copy(streamKey = "new-key")
+
+        val stream = (repo.regenerateStreamKey(LIBRARY_ID, STREAM_ID) as BunnyResult.Ok).value
+
+        assertEquals("new-key", stream.streamKey)
+    }
+
+    @Test fun `regenerateStreamKey passes the refusal for an ended stream on`() = runTest(dispatcher) {
+        every { api.liveStreamRegenerateStreamKey(LIBRARY_ID, STREAM_ID) } throws
+            ClientException(message = "Bad Request", statusCode = 400)
+
+        val result = repo.regenerateStreamKey(LIBRARY_ID, STREAM_ID)
+
+        assertEquals(400, (result as BunnyResult.Err).error.httpStatus)
+    }
+
+    @Test fun `a stream carries its RTMP, RTMPS and SRT endpoints`() = runTest(dispatcher) {
+        every { api.liveStreamGetByStreamId(LIBRARY_ID, STREAM_ID) } returns liveStreamModel(
+            ingestEndpoints = IngestEndpoints(
+                rtmp = IngestEndpointsRtmp(primaryIngestUrl = "rtmp://a/live", backupIngestUrl = "rtmp://b/live"),
+                rtmps = IngestEndpointsRtmp(primaryIngestUrl = "rtmps://a/live", backupIngestUrl = null),
+                srt = IngestEndpointsSrt(primaryIngestUrl = "srt://a:9000?streamid=k", backupIngestUrl = null),
+            ),
+        )
+
+        val stream = (repo.getLiveStream(LIBRARY_ID, STREAM_ID) as BunnyResult.Ok).value
+        val endpoints = stream.ingestEndpoints!!
+
+        assertEquals("rtmp://a/live", endpoints.rtmp?.primary)
+        assertEquals("rtmp://b/live", endpoints.rtmp?.backup)
+        assertEquals("rtmps://a/live", endpoints.rtmps?.primary)
+        assertNull(endpoints.rtmps?.backup)
+        assertEquals("srt://a:9000?streamid=k", endpoints.srt?.primary)
+        // The older flat fields stay the RTMP pair.
+        assertEquals("rtmp://a/live", stream.primaryIngestUrl)
+    }
+
+    @Test fun `getLiveIngestEndpoints without a stream asks for the library's key`() = runTest(dispatcher) {
+        every { api.liveStreamGetIngestEndpoints(LIBRARY_ID, null) } returns IngestEndpoints(
+            rtmp = IngestEndpointsRtmp(primaryIngestUrl = "rtmp://a/live", backupIngestUrl = null),
+        )
+
+        val endpoints = (repo.getLiveIngestEndpoints(LIBRARY_ID) as BunnyResult.Ok).value
+
+        assertEquals("rtmp://a/live", endpoints.rtmp?.primary)
+        assertNull(endpoints.rtmps)
+        assertNull(endpoints.srt)
+        verify { api.liveStreamGetIngestEndpoints(LIBRARY_ID, null) }
+    }
+
+    @Test fun `getLiveIngestEndpoints for a stream passes its id`() = runTest(dispatcher) {
+        every { api.liveStreamGetIngestEndpoints(LIBRARY_ID, STREAM_ID) } returns IngestEndpoints()
+
+        assertTrue(repo.getLiveIngestEndpoints(LIBRARY_ID, STREAM_ID) is BunnyResult.Ok)
+        verify { api.liveStreamGetIngestEndpoints(LIBRARY_ID, STREAM_ID) }
+    }
+
+    @Test fun `logging a stream never shows the key inside its SRT URLs`() = runTest(dispatcher) {
+        every { api.liveStreamGetByStreamId(LIBRARY_ID, STREAM_ID) } returns liveStreamModel(
+            ingestEndpoints = IngestEndpoints(
+                srt = IngestEndpointsSrt(
+                    primaryIngestUrl = "srt://a:9000?streamid=#!::r=secret,m=publish",
+                    backupIngestUrl = "srt://b:9000?streamid=#!::r=secret,m=publish",
+                ),
+            ),
+        )
+
+        val logged = (repo.getLiveStream(LIBRARY_ID, STREAM_ID) as BunnyResult.Ok).value.toString()
+
+        assertTrue(logged, "srt://a:9000?***" in logged && "srt://b:9000?***" in logged)
+        assertTrue(logged, "secret" !in logged)
     }
 
     // endregion

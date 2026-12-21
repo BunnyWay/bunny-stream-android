@@ -42,6 +42,26 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   now clear a scheduled start or end time (also while the stream is live), a description, a
   trailer or the outputs. When the server refuses a change, the error message is the server's
   reason (for example the 12-hour limit for an event) instead of "Error: 400".
+- `liveStreamRepository.regenerateStreamKey(libraryId, streamId)` issues a new stream key and
+  returns the stream with it. The old key stops working at once. An encoder publishing to the
+  stream is disconnected, and continues the same stream when it reconnects with the new key. The
+  API refuses it for an ended stream and for a stream created by publishing with the library's
+  stream key. The camera view picks up the new key by itself and continues the broadcast after a
+  short break.
+- `LiveStream.ingestEndpoints` lists where to publish over RTMP, RTMPS and SRT, each with a primary
+  and a backup URL. `liveStreamRepository.getLiveIngestEndpoints(libraryId, liveStreamId)` reads
+  them without the rest of the stream, or, without a stream ID, for the library's auto-create
+  stream key. Append the stream key to the RTMP and RTMPS URLs; the SRT URLs already carry it, so
+  their `toString()` hides everything after the `?`.
+- The camera view can broadcast over RTMPS: set
+  `liveIngestProtocol = LiveIngestProtocol.RTMPS` before going live. The video and the stream key
+  are then encrypted on the way to Bunny (port 443), with the same primary/backup failover and dual
+  publish as over RTMP. Plain RTMP stays the default.
+- The camera view can broadcast over SRT: set `liveIngestProtocol = LiveIngestProtocol.SRT`. SRT
+  resends lost packets within a fixed latency window instead of stalling, which helps on weak
+  mobile networks. The view publishes to the stream's own SRT URLs (UDP port 8890), with the same
+  failover, dual publish and recovery from a regenerated key as over RTMP. SRT to Bunny is not
+  encrypted, and `liveIngestEndpoint` does not apply to it.
 
 ### Changed
 
@@ -59,6 +79,9 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   stream, an output, a `LiveStreamCreateRequest` or a `LiveStreamPatch` no longer leaks keys. An
   empty key (a stream created by publishing to a library key) still shows as empty. Equality and
   the values you read are unchanged.
+- Publishing from the camera view to a stream created with the library's stream key (its
+  `streamKey` is empty) now fails with "…has no key of its own: publish with the library's key"
+  instead of "…has no stream key yet", which suggested trying again later.
 
 - Dependencies: Gson 2.15.0. Build requirements are unchanged: `compileSdk` 36, `minSdk` 26 and
   Kotlin 2.2 or newer.

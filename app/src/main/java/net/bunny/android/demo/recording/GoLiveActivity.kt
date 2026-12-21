@@ -55,9 +55,11 @@ class GoLiveActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.recordingView.liveStreamId = streamId
-        // Per-stream client option set in the editor (not stored on Bunny); off unless the user
-        // enabled "Dual publish" for this stream.
-        binding.recordingView.dualPublish = App.di.dualPublishPreferences.isDualPublish(streamId)
+        // Per-stream client options set in the editor (not stored on Bunny); off unless the user
+        // enabled them for this stream.
+        val broadcast = App.di.broadcastPreferences.get(streamId)
+        binding.recordingView.dualPublish = broadcast.dualPublish
+        binding.recordingView.liveIngestProtocol = broadcast.protocol
 
         binding.recordingView.closeStreamClickListener = OnClickListener {
             finish()
