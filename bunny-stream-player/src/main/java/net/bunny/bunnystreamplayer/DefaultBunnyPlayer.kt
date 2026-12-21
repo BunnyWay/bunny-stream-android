@@ -978,15 +978,20 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(cmcdDataSourceFactory)
 
-        // Set up subtitle tracks if available
+        // Set up subtitle tracks if available. They used to be flagged DEFAULT, which made media3
+        // show the first one at start while getSubtitles() and areSubtitlesEnabled() said captions
+        // were off. The caption state below decides what shows.
         val subtitleConfigs = video.captions.map { cap ->
             val subUri = Uri.parse("${playerSettings.captionsPath}${cap.languageCode}.vtt?ver=1")
-            MediaItem.SubtitleConfiguration.Builder(subUri)
-                .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(cap.languageCode)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
+            sideloadedCaption(subUri, cap.languageCode)
         }
+        // The caption state carries over to this video (see initialCaption) and is applied to the
+        // track selector below, so the first frame already matches what the menus report.
+        selectedSubtitle = initialCaption(
+            enabled = subtitlesEnabled,
+            selected = selectedSubtitle,
+            captions = video.captions.map { SubtitleInfo(it.label.orEmpty(), it.languageCode.orEmpty()) },
+        )
 
         // The Widevine license URL, built from the host the caller passed in — never from a
         // process-wide default, which is what used to crash create()-only apps. Needed even when
@@ -1073,6 +1078,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
                     clearVideoSizeConstraints()
                 }
             }
+            .selectCaptionLanguage(selectedSubtitle?.language?.takeIf { subtitlesEnabled })
             .build()
 
         playerView.setShutterBackgroundColor(Color.TRANSPARENT)
@@ -1801,9 +1807,7 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
         for (player in targets.distinct()) {
             player.trackSelectionParameters = player.trackSelectionParameters
                 .buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv())
-                .setPreferredTextLanguage(lang)
+                .selectCaptionLanguage(lang)
                 .build()
         }
     }
