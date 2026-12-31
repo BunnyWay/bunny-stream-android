@@ -97,6 +97,14 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   `MalformedURLException: no protocol` in logcat. The player now shows the settings error and
   passes it to `onPlaybackError`, the same way it reports a video that cannot be found. A video
   that was already playing in the same player stops instead of going on under the error.
+- Captions turned on by themselves when a video with captions started, while
+  `areSubtitlesEnabled()` returned `false` and `getSubtitles().selectedSubtitle` was `null`, so
+  the captions menu and the Android TV settings dialog showed "Off" with captions on screen. A
+  video now starts with captions off, as in Bunny's web player, until the viewer or your app turns
+  them on with `selectSubtitle` or `setSubtitlesEnabled(true)`. Captions that are on stay on for
+  the next video in the same player, in the same language when that video has it, otherwise in
+  its first caption track. If your app relied on captions showing at start, call
+  `setSubtitlesEnabled(true)` before or after `playVideo`.
 
 ## [4.2.1] - 2026-10-16
 
