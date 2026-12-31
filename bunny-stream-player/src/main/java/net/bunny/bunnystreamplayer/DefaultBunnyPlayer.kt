@@ -1235,10 +1235,10 @@ class DefaultBunnyPlayer private constructor(private val appContext: Context) : 
             )
         }
 
-        if (playerSettings.showHeatmap) {
-            this.retentionData = retentionData.map { (ms, pct) ->
-                RetentionGraphEntry(ms, pct)
-            }
+        this.retentionData = if (playerSettings.showHeatmap) {
+            retentionData.map { (ms, pct) -> RetentionGraphEntry(ms, pct) }
+        } else {
+            emptyList()
         }
     }
 
