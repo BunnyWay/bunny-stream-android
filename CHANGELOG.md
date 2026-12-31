@@ -97,6 +97,12 @@ All notable changes to Bunny Stream Android are documented in this file. The for
   `MalformedURLException: no protocol` in logcat. The player now shows the settings error and
   passes it to `onPlaybackError`, the same way it reports a video that cannot be found. A video
   that was already playing in the same player stops instead of going on under the error.
+- The seek bar crashed the app when a video's watch-time heatmap had a single value
+  (`ArithmeticException: divide by zero`), or when the player was laid out too small for the
+  heatmap graph (`IllegalArgumentException: width and height must be > 0`). It now leaves the graph
+  out in both cases.
+- The heatmap graph of the previous video stayed above the seek bar when the next video in the same
+  player had none, and a resized player drew the graph of its old size under the new one.
 
 ## [4.2.1] - 2026-10-16
 

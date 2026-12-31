@@ -153,7 +153,7 @@ internal class BunnyTimeBar @JvmOverloads constructor(
             invalidate()
         }
 
-    private var adjustedGraphPoints: Array<RetentionGraphPoint> = arrayOf()
+    private var adjustedGraphPoints: List<RetentionGraphPoint> = emptyList()
 
     var retentionGraphData = listOf<RetentionGraphEntry>()
         set(value) {
@@ -744,30 +744,12 @@ internal class BunnyTimeBar @JvmOverloads constructor(
     }
 
     private fun adjustRetentionGraphPoints() {
-        if(retentionGraphData.isEmpty()) {
-            return
-        }
-
-        val chartHeight = graphBounds.bottom - graphBounds.top
-        val chartWidth = graphBounds.right - graphBounds.left
-
-        var maxY = 0f
-
-        for (p in retentionGraphData) {
-            if (p.y > maxY) {
-                maxY = p.y.toFloat()
-            }
-        }
-
-        val scaleY = chartHeight / maxY
-        val axesSpan = retentionGraphData[retentionGraphData.size - 1].x - retentionGraphData[0].x
-        val startX = retentionGraphData[0].x
-        for (i in retentionGraphData.indices) {
-            val p = retentionGraphData[i]
-            val newX = (p.x - startX) * chartWidth / axesSpan + graphBounds.left
-            val newY = chartHeight - p.y * scaleY
-            adjustedGraphPoints += RetentionGraphPoint(newX.toFloat(), newY)
-        }
+        adjustedGraphPoints = retentionGraphPoints(
+            data = retentionGraphData,
+            left = graphBounds.left,
+            width = graphBounds.width(),
+            height = graphBounds.height()
+        )
     }
 
     private fun buildRetentionGraphPath(path: Path) {
@@ -791,7 +773,8 @@ internal class BunnyTimeBar @JvmOverloads constructor(
     }
 
     private fun updateGraphGradient(){
-        val gradientBitmap = createGradientBitmap(graphBounds.bottom)
+        // A bar too low for the graph puts its bottom edge at or above zero; a bitmap needs 1 px.
+        val gradientBitmap = createGradientBitmap(graphBounds.bottom.coerceAtLeast(1))
         graphFillPaint.shader = BitmapShader(gradientBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
 
@@ -820,10 +803,5 @@ internal class BunnyTimeBar @JvmOverloads constructor(
         val endTimeMs: Long,
         val startScreenPosition: Float,
         val endScreenPosition: Float,
-    )
-
-    private data class RetentionGraphPoint(
-        val x: Float,
-        val y: Float
     )
 }
