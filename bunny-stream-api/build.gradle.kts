@@ -101,11 +101,11 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // MockEngine — drives BasicUploaderService's upload Flow through real Ktor machinery
     // (progress callbacks, status handling) without a server. Version tracks the ktor client below.
-    testImplementation("io.ktor:ktor-client-mock:3.5.2")
+    testImplementation("io.ktor:ktor-client-mock:3.6.3")
     // MockWebServer — the only way to assert what an instance actually puts on the wire. Used to
     // prove two instances authenticate with their own keys. Pinned to the okhttp version that
     // actually resolves (5.3.2, forced by okhttp-android), not the 4.12.0 BOM below.
-    testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
     // https://developer.android.com/jetpack/androidx/releases/test
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     // https://developer.android.com/jetpack/androidx/releases/test#espresso
@@ -132,17 +132,17 @@ dependencies {
 
     // Ktor
     // https://ktor.io
-    implementation("io.ktor:ktor-client-okhttp:3.5.2")
-    implementation("io.ktor:ktor-client-content-negotiation:3.5.2")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:3.5.2")
-    implementation("io.ktor:ktor-client-logging-jvm:3.5.2")
+    implementation("io.ktor:ktor-client-okhttp:3.6.3")
+    implementation("io.ktor:ktor-client-content-negotiation:3.6.3")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.3")
+    implementation("io.ktor:ktor-client-logging-jvm:3.6.3")
 
 
     // Tus client libraries (update to newer patch versions if available)
     // https://github.com/tus/tus-java-client
-    implementation("io.tus.java.client:tus-java-client:0.5.1")
+    implementation("io.tus.java.client:tus-java-client:0.6.1")
     // https://github.com/tus/tus-android-client
-    implementation("io.tus.android.client:tus-android-client:0.1.12")
+    implementation("io.tus.android.client:tus-android-client:0.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
 }
